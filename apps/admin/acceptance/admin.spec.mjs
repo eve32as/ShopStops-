@@ -1,5 +1,5 @@
 import { test, expect, connect, navigation } from './harness.mjs'
-import { assignedTask, completedTask, costReport, manualCost, orderId, scenario, taskPage } from './fixtures.mjs'
+import { assignedTask, completedTask, costReport, createdAt, manualCost, orderId, scenario, taskPage } from './fixtures.mjs'
 
 test.describe('simulated API frontend acceptance', () => {
   test('direct hashes, history, active navigation and workspace drafts agree', async ({ page, api }) => {
@@ -121,6 +121,39 @@ test.describe('simulated API frontend acceptance', () => {
     api.on('GET', '/admin/shopper/tasks', ({ reply }) => reply(taskPage([])))
     await page.getByRole('button', { name: 'Refresh tasks', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'No records returned on this page', exact: true })).toBeVisible()
+  })
+
+  test('overview loads authorized aggregate counts and refund status loads checkout history', async ({ page, api }) => {
+    api.on('GET', '/admin/overview', ({ reply }) => reply({
+      kind: 'admin_overview', generatedAt: createdAt,
+      checkouts: { placed: 3, completed: 2 },
+      refunds: { pending: 1, succeeded: 2, failed: 0, canceled: 1 },
+      manualCosts: { recordCount: 4, totalCents: '501' },
+      shopperTasks: { assigned: 2, verifiedCompleted: 3, pendingReviewEarnings: 2 },
+    }))
+    api.on('GET', `/admin/checkouts/${orderId}/refund`, ({ reply }) => reply({
+      kind: 'checkout_refund_status', checkoutId: orderId,
+      refunds: [{ id: 'refund-row', stripeRefundId: 're_synthetic', status: 'pending',
+        amountCents: 501, reason: 'requested_by_customer', attemptedAt: createdAt, updatedAt: createdAt }],
+    }))
+
+    await page.goto('/#overview')
+    await connect(page)
+    await page.getByRole('button', { name: 'Load overview', exact: true }).click()
+    await expect(page.getByText('5 records', { exact: true })).toBeVisible()
+    await expect(page.getByText('1 pending', { exact: true })).toBeVisible()
+    await expect(page.getByText('2 assigned', { exact: true })).toBeVisible()
+
+    await navigation(page).getByRole('link', { name: 'Refund desk', exact: true }).click()
+    await page.getByLabel('Checkout ID', { exact: true }).fill(orderId)
+    await page.getByRole('button', { name: 'Refresh refund status', exact: true }).click()
+    await expect(page.getByText(/pending · \$5\.01 · requested_by_customer/, { exact: false })).toBeVisible()
+    await expect(page.getByText('Stripe re_synthetic', { exact: true })).toBeVisible()
+
+    expect(api.calls.map(call => `${call.method} ${call.path}`)).toEqual([
+      'GET /v1/admin/overview',
+      `GET /v1/admin/checkouts/${orderId}/refund`,
+    ])
   })
 
   test('simulated refund retries keep the key and clearing the session removes the result', async ({ page, api }) => {
