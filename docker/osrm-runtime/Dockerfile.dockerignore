@@ -7,3 +7,7 @@
 !docker/osrm-runtime/
 !docker/osrm-runtime/Dockerfile
 !docker/osrm-runtime/Dockerfile.dockerignore
+**/.terraform
+**/.terraform.lock.hcl
+**/terraform.tfstate
+**/terraform.tfstate.*

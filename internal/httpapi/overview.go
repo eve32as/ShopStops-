@@ -103,6 +103,13 @@ func (s *Server) checkoutRefundStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *PostgresRepository) CheckoutRefundStatus(ctx context.Context, checkoutID string) (json.RawMessage, error) {
+	var exists bool
+	if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM unified_checkouts WHERE id=$1::uuid)`, checkoutID).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, ErrNotFound
+	}
 	var raw json.RawMessage
 	err := p.db.QueryRowContext(ctx, `
 		SELECT jsonb_build_object(
@@ -116,12 +123,9 @@ func (p *PostgresRepository) CheckoutRefundStatus(ctx context.Context, checkoutI
 					ORDER BY created_at,id)
 				FROM checkout_refunds WHERE checkout_id=$1::uuid
 			),'[]'::jsonb)
-		WHERE EXISTS (SELECT 1 FROM unified_checkouts WHERE id=$1::uuid)`, checkoutID).Scan(&raw)
+	)`, checkoutID).Scan(&raw)
 	if err != nil {
 		return nil, err
-	}
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil, ErrNotFound
 	}
 	return raw, nil
 }

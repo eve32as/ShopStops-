@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { gatewayURL, requestJSON } from './transport.ts'
 
 type Overview = {
@@ -27,6 +27,12 @@ export default function AdminOverview({ gatewayUrl, sessionToken }: { gatewayUrl
       setError(err instanceof Error ? err.message : 'Overview could not be loaded.')
     } finally { setLoading(false) }
   }, [gatewayUrl, sessionToken])
+
+  useEffect(() => {
+    if (!sessionToken.trim()) return
+    const timer = window.setTimeout(() => { void load() }, 0)
+    return () => window.clearTimeout(timer)
+  }, [sessionToken, load])
 
   return <>
     <div className="notice">{sessionToken.trim() ? 'Live authorized aggregate counts. These are record counts, not verified revenue or payable worker totals.' : 'No live operational KPIs are loaded. Enter an admin session token to request aggregate counts.'}</div>

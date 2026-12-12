@@ -10,3 +10,7 @@
 !internal/httpapi/*.go
 !internal/routing/
 !internal/routing/*.go
+**/.terraform
+**/.terraform.lock.hcl
+**/terraform.tfstate
+**/terraform.tfstate.*

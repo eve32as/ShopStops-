@@ -45,8 +45,7 @@ function App() {
   function changeSession(url: string, token: string) {
     session.close()
     setGatewayUrl(url); setSessionToken(token); setRevision(value => value + 1)
-    setRefund(null); setError(''); setCheckoutId(''); setReason('requested_by_customer'); setIdempotencyKey(''); setLoading(false)
-    setRefundHistory(null)
+    setRefund(null); setRefundHistory(null); setError(''); setCheckoutId(''); setReason('requested_by_customer'); setIdempotencyKey(''); setLoading(false)
   }
 
   async function submitRefund(event: FormEvent<HTMLFormElement>) {
