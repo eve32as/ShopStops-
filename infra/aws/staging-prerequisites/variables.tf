@@ -19,7 +19,7 @@ variable "aws_region" {
 
 variable "domain" {
   type    = string
-  default = "staging.shopstops.com"
+  default = "staging.shopsstops.com"
 
   validation {
     condition     = can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$", var.domain))

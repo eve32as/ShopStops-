@@ -14,12 +14,13 @@
 ## Resource IDs
 - RDS: `shopstops-staging`
 - RDS endpoint: `shopstops-staging.csjwi6ugs2iq.us-east-1.rds.amazonaws.com`
-- Hosted zone: `Z03022643D6P53IUJI4UW`
-- Certificate: `arn:aws:acm:us-east-1:744135172317:certificate/728b05ad-b0a9-4827-bcb1-ca93919ac3b9`
+- Hosted zone: `Z1019155RL44TAXQ2JVY` (`staging.shopsstops.com`)
+- Route53 nameservers: `ns-448.awsdns-56.com`, `ns-918.awsdns-50.net`, `ns-1409.awsdns-48.org`, `ns-1712.awsdns-22.co.uk`
+- Certificate: `arn:aws:acm:us-east-1:744135172317:certificate/709e4482-a3aa-40ce-b1f6-163058ba44c9` (pending validation)
 - VPC: `vpc-0a3de7e2c5b38719a`
 
 ## Remaining blockers
-1. Delegate `staging.shopstops.com` NS records from the parent DNS domain.
+1. Delegate `staging.shopsstops.com` NS records from the parent GoDaddy DNS domain.
 2. Exempt S3 bucket creation and OSRM operations from organization SCP `p-1yjzmfph`.
 3. Create the OSRM S3 bucket.
 4. Publish an immutable OSRM dataset.

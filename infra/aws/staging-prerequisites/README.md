@@ -7,7 +7,7 @@ This isolated Terraform root provisions the staging-network and prerequisite res
 - Single-AZ PostgreSQL RDS baseline
 - Database URL, database password and internal-token Secrets Manager secrets
 - ECR repositories for API, gateway, admin and OSRM
-- Public Route53 zone and ACM certificate for staging.shopstops.com
+- Public Route53 zone and ACM certificate for staging.shopsstops.com
 - OSRM S3 bucket and ECS task role
 
 ## External gates

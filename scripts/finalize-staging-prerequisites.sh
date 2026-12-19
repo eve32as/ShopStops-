@@ -17,7 +17,7 @@ Environment overrides:
   AWS_PROFILE                   AWS CLI profile (default: Eva)
   AWS_REGION                    AWS region (default: us-east-1)
   EXPECTED_AWS_ACCOUNT_ID       Account ID (default: 744135172317)
-  TF_VAR_DOMAIN                 Domain variable (default: staging.shopstops.com)
+  TF_VAR_DOMAIN                 Domain variable (default: staging.shopsstops.com)
   ACM_CERT_ARN                  Certificate ARN to wait for
   DNS_CHECK_INTERVAL_SECONDS    Poll interval (default: 30)
   DNS_MAX_WAIT_SECONDS          Max wait timeout (default: 7200)
@@ -54,7 +54,7 @@ require_cmd dig
 AWS_PROFILE="${AWS_PROFILE:-Eva}"
 AWS_REGION="${AWS_REGION:-us-east-1}"
 EXPECTED_AWS_ACCOUNT_ID="${EXPECTED_AWS_ACCOUNT_ID:-744135172317}"
-TF_VAR_DOMAIN="${TF_VAR_DOMAIN:-staging.shopstops.com}"
+TF_VAR_DOMAIN="${TF_VAR_DOMAIN:-staging.shopsstops.com}"
 DNS_CHECK_INTERVAL_SECONDS="${DNS_CHECK_INTERVAL_SECONDS:-30}"
 DNS_MAX_WAIT_SECONDS="${DNS_MAX_WAIT_SECONDS:-7200}"
 
@@ -64,8 +64,6 @@ expected_ns=(
   "ns-1870.awsdns-41.co.uk"
   "ns-1468.awsdns-55.org"
 )
-validation_name="_ef84abcfa73cb7136b26f029aaa4da1a.${TF_VAR_DOMAIN}"
-validation_target="_5487aa942ab7f5f40819a60ca2a73b43.wzccmgtwzk.acm-validations.aws"
 
 if [[ -z "${ACM_CERT_ARN:-}" ]]; then
   cert_arns_raw="$(AWS_PROFILE="$AWS_PROFILE" aws acm list-certificates \
@@ -90,6 +88,19 @@ if [[ -z "${ACM_CERT_ARN:-}" ]]; then
   fi
   ACM_CERT_ARN="${cert_arns[0]}"
 fi
+
+validation_name="$(AWS_PROFILE="$AWS_PROFILE" aws acm describe-certificate \
+  --region "$AWS_REGION" \
+  --certificate-arn "$ACM_CERT_ARN" \
+  --query 'Certificate.DomainValidationOptions[0].ResourceRecord.Name' \
+  --output text)"
+validation_target="$(AWS_PROFILE="$AWS_PROFILE" aws acm describe-certificate \
+  --region "$AWS_REGION" \
+  --certificate-arn "$ACM_CERT_ARN" \
+  --query 'Certificate.DomainValidationOptions[0].ResourceRecord.Value' \
+  --output text)"
+validation_name="${validation_name%.}"
+validation_target="${validation_target%.}"
 
 repo_root="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd -P)"
 module_dir="$repo_root/infra/aws/staging-prerequisites"
