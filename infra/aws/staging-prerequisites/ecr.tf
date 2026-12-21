@@ -1,5 +1,5 @@
 locals {
-  repositories = toset(["shopstops-api", "shopstops-gateway", "shopstops-admin", "shopstops-osrm"])
+  repositories = toset(["shopstops-api", "shopstops-gateway", "shopstops-admin", "shopstops-osrm", "shopstops-migrate"])
 }
 
 resource "aws_ecr_repository" "service" {

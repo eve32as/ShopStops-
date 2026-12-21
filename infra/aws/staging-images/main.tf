@@ -148,7 +148,10 @@ resource "aws_iam_role_policy" "publish_only" {
           "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload",
           "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage",
         ]
-        Resource = [for repository in aws_ecr_repository.images : repository.arn]
+        Resource = concat(
+          [for repository in aws_ecr_repository.images : repository.arn],
+          ["arn:aws:ecr:${var.aws_region}:${var.expected_aws_account_id}:repository/shopstops-migrate"]
+        )
       },
       {
         Sid       = "CreateOnlyNewYorkDatasetObjects"

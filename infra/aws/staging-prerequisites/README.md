@@ -19,5 +19,5 @@ This isolated Terraform root provisions the staging-network and prerequisite res
 - Review public DNS zone ownership before creating records.
 - Build and scan immutable image digests outside this root.
 - Publish a verified OSRM dataset externally before ECS startup.
-- Run database migrations through a separate private, least-privilege migration job.
+- Run database migrations through the separate private, least-privilege `shopstops-migrate` ECS task runner. The script defaults to plan/read-only; apply requires explicit evidence labels and exact `shopstops` database.
 - Do not apply this root against production or without a reviewed plan.

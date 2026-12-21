@@ -11,3 +11,8 @@ output "hosted_zone_id" { value = aws_route53_zone.staging.zone_id }
 output "ecr_repository_urls" { value = { for name, repo in aws_ecr_repository.service : name => repo.repository_url } }
 output "osrm_bucket" { value = aws_s3_bucket.osrm.bucket }
 output "osrm_task_role_arn" { value = aws_iam_role.osrm_task.arn }
+output "migration_cluster_name" { value = aws_ecs_cluster.migration.name }
+output "migration_security_group_id" { value = aws_security_group.migration.id }
+output "migration_execution_role_arn" { value = aws_iam_role.migration_execution.arn }
+output "migration_task_role_arn" { value = aws_iam_role.migration_task.arn }
+output "migration_log_group_name" { value = aws_cloudwatch_log_group.migration.name }
