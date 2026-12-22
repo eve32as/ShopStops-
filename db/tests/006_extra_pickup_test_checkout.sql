@@ -48,9 +48,9 @@ BEGIN
         IF v_snapshot.test_only <> v_enabled OR v_snapshot.merchandise_subtotal_cents <> 5000
            OR v_snapshot.additional_pickups <> v_extra OR v_snapshot.rate_basis_points <> 25
            OR v_snapshot.amount_cents <> v_fee OR v_snapshot.invoice_total_cents <> v_total
-           OR v_total <> 5420+v_fee+CASE WHEN v_priority THEN 400 ELSE 0 END
+           OR v_total <> 5420+v_fee+(CASE WHEN v_priority THEN 400 ELSE 0 END)
            OR (SELECT count(*) FROM checkout_invoice_lines WHERE checkout_id=v_id AND line_type='extra_pickup_platform_fee')
-                <> CASE WHEN v_fee>0 THEN 1 ELSE 0 END THEN
+                <> (CASE WHEN v_fee>0 THEN 1 ELSE 0 END) THEN
             RAISE EXCEPTION 'server quote, distinct count, basis or total incorrect for case %',i;
         END IF;
         IF (SELECT invoice_total_cents FROM checkout_priority_snapshots WHERE checkout_id=v_id) <> v_total THEN
