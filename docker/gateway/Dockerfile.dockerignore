@@ -1,0 +1,13 @@
+**
+!go.mod
+!go.sum
+!cmd/
+!cmd/shopstops-gateway/
+!cmd/shopstops-gateway/*.go
+!internal/
+!internal/gateway/
+!internal/gateway/*.go
+**/.terraform
+**/.terraform.lock.hcl
+**/terraform.tfstate
+**/terraform.tfstate.*

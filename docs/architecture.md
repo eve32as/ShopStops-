@@ -246,7 +246,7 @@ dispatch, merchant, or admin role before sensitive operations; database
 assignment and ownership checks remain authoritative. Do not expose the API
 directly to clients or treat identity headers as authentication.
 
-Migration `008_driver_fraud_monitor.sql` creates review-only alerts from driver
+Migration `012_driver_fraud_monitor.sql` creates review-only alerts from driver
 GPS samples. A segment above 55 m/s creates a high-severity impossible-speed
 alert; at least three samples whose accumulated straight-line travel exceeds
 2.5 times planned route-leg distance plus 1 km creates a medium-severity route
@@ -268,7 +268,7 @@ invoices; the current checkout continues to use configured delivery and
 service fees. `NetPlatformMargin` is the value from the supplied formula, not
 a fully reconciled accounting margin, as it does not deduct every listed cost.
 
-Migration `011_weekly_payout_notifications.sql` adds admin-managed courier email
+Migration `014_weekly_payout_notifications.sql` adds admin-managed courier email
 profiles, immutable weekly earnings statements, and delivery-message attempt
 history. The separate `cmd/shopstops-payout-worker` snapshots completed unified
 route miles for completed UTC weeks, applying the finance package's
@@ -293,18 +293,18 @@ worker requires `DATABASE_URL`, `SHOPSTOPS_DRIVER_MILEAGE_RATE_CENTS_PER_MILE`,
 `SHOPSTOPS_SMTP_ADDRESS`, `SHOPSTOPS_SMTP_HOST`, and `SHOPSTOPS_PAYOUT_FROM`;
 SMTP username/password are optional but must be configured together.
 
-Migration `012_driver_route_assignment.sql` adds the transactional
+Migration `015_driver_route_assignment.sql` adds the transactional
 `assign_unified_driver` operation. Dispatch/admin assignments are limited to
 routed, unstarted routes, serialize concurrent assignments per driver, reject a
 second active route, and emit one outbox audit event. Repeating the same route
 and driver assignment is idempotent.
 
-Migration `013_driver_eligibility.sql` adds the admin-managed driver directory.
+Migration `016_driver_eligibility.sql` adds the admin-managed driver directory.
 Driver references must match the identity subject supplied by the trusted
 gateway. Profiles remain pending until an administrator explicitly verifies and
 activates them; suspended and pending drivers cannot be newly assigned. Profile
 changes are audit events, and the database enforces eligibility at route
-assignment time. Migration `014_checkr_driver_screening.sql` adds the Checkr
+assignment time. Migration `017_checkr_driver_screening.sql` adds the Checkr
 candidate/invitation/report lifecycle. Candidate contact details and raw reports
 are not persisted by ShopStops; the configured work location is retained for safe
 invitation retries. Administrators inspect reports with Checkr, record a separate
@@ -314,7 +314,7 @@ results are never used to automatically approve a driver or take adverse action.
 Operators must configure Checkr credentials, package, production endpoint, work
 locations, and the legally required consent, dispute, and adverse-action process.
 
-Migration `015_route_optimization.sql` adds idempotent optimization jobs and
+Migration `018_route_optimization.sql` adds idempotent optimization jobs and
 transactional outbox events. The worker supports the current three-stop route
 shape only: it compares the existing pickup order with the two-pickup swap, using
 OSRM and stop coordinates without customer contact details. Its preview reports
@@ -374,6 +374,13 @@ release or re-dispatch unpicked orders after cancellation; picked-up orders
 must be handled explicitly rather than silently returned to the ready pool.
 
 ## Applying and validating the migration
+
+For new production migration operations, use the reviewed
+[bounded one-shot migration process](production-migrations.md), not the manual
+commands below or the disposable SQL fixture runner. The tool defaults to a
+read-only plan and refuses populated databases without its ledger; existing
+deployments need independent adoption review. No automatic baseline is offered.
+The examples below describe historical direct SQL development validation only.
 
 Install PostgreSQL 14+ and PostGIS 3.x, then apply the migration with `psql`:
 

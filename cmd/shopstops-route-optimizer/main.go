@@ -48,7 +48,7 @@ func main() {
 		os.Exit(1)
 	}
 	startupCancel()
-	router, err := routing.NewOSRMClient(osrmBaseURL)
+	router, err := routing.NewValidatedOSRMClient(osrmBaseURL)
 	if err != nil {
 		logger.Error("invalid OSRM configuration", "error", err)
 		os.Exit(1)

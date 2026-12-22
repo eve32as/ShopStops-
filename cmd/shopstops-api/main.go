@@ -54,6 +54,16 @@ func main() {
 		logger.Error("STRIPE_MERCHANT_MONTHLY_PRICE_ID requires Stripe credentials")
 		os.Exit(1)
 	}
+	priority, err := httpapi.PriorityConfigFromEnv(os.Getenv)
+	if err != nil {
+		logger.Error("invalid priority configuration", "error", err)
+		os.Exit(1)
+	}
+	extraPickup, err := httpapi.ExtraPickupConfigFromEnv(os.Getenv)
+	if err != nil {
+		logger.Error("invalid extra pickup configuration", "error", err)
+		os.Exit(1)
+	}
 
 	db, err := sql.Open("pgx", databaseURL)
 	if err != nil {
@@ -73,10 +83,14 @@ func main() {
 	}
 	startupCancel()
 
-	repository := httpapi.NewPostgresRepository(db, deliveryFeeCents, serviceFeeCents)
+	repository := httpapi.NewPostgresRepository(db, deliveryFeeCents, serviceFeeCents, priority).WithExtraPickupPricing(extraPickup)
 	var router *routing.OSRMClient
-	if osrmBaseURL := os.Getenv("SHOPSTOPS_OSRM_BASE_URL"); osrmBaseURL != "" {
-		router, err = routing.NewOSRMClient(osrmBaseURL)
+	osrmBaseURL := os.Getenv("SHOPSTOPS_OSRM_BASE_URL")
+	if osrmBaseURL == "" {
+		osrmBaseURL = os.Getenv("OSRM_URL")
+	}
+	if osrmBaseURL != "" {
+		router, err = routing.NewValidatedOSRMClient(osrmBaseURL)
 		if err != nil {
 			logger.Error("invalid OSRM base URL", "error", err)
 			os.Exit(1)
@@ -88,9 +102,7 @@ func main() {
 	}
 	var screening httpapi.DriverScreeningProvider
 	if checkrAPIKey != "" {
-		screening, err = checkr.NewClient(
-			checkrAPIKey, checkrPackageID, envOr("CHECKR_BASE_URL", ""),
-		)
+		screening, err = checkr.NewClient(checkrAPIKey, checkrPackageID, envOr("CHECKR_BASE_URL", ""))
 		if err != nil {
 			logger.Error("invalid Checkr configuration", "error", err)
 			os.Exit(1)

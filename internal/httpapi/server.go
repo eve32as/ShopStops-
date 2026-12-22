@@ -12,11 +12,11 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/eve32as/ShopStops-/internal/dispatch"
 	"github.com/eve32as/ShopStops-/internal/routing"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -33,21 +33,31 @@ type Server struct {
 	token           string
 	log             *slog.Logger
 	payments        PaymentGateway
-	screening       DriverScreeningProvider
 	webhookSecret   string
 	merchantPriceID string
-	router          OSRMRouter
-	rerouter        *dispatch.ReRouter
+	osrm            *routing.OSRMClient
+	screening       DriverScreeningProvider
 }
 
-type OSRMRouter interface {
-	Route(context.Context, []routing.Coordinate) (routing.Route, error)
+type RouteOptimizationRepository interface {
+	RequestRouteOptimization(
+		context.Context, string, string, string,
+	) (RouteOptimization, error)
+	GetRouteOptimization(context.Context, string, string) (RouteOptimization, error)
+	ApproveRouteOptimization(context.Context, string, string, string) (RouteOptimization, error)
+	RouteOptimizationMetrics(context.Context) (RouteOptimizationMetrics, error)
+}
+
+type DriverDirectoryRepository interface {
+	ListDriverProfiles(context.Context, string, int) ([]DriverProfile, error)
+	SetDriverProfile(
+		context.Context, string, string, string, string,
+	) (DriverProfile, error)
 }
 
 type Repository interface {
 	PingContext(context.Context) error
 	NearbyMerchants(context.Context, string, int) ([]NearbyMerchant, error)
-	NearbyRestaurants(context.Context, float64, float64, int) ([]NearbyMerchant, error)
 	CatalogItems(context.Context, string) ([]CatalogItem, error)
 	MerchantStoreLocations(context.Context, string) ([]MerchantStoreLocation, error)
 	MerchantCatalog(context.Context, string) ([]MerchantCatalogItem, error)
@@ -63,81 +73,10 @@ type Repository interface {
 	CreateBundle(context.Context, bundleRequest, string) (bundleResponse, error)
 	CreateCheckout(context.Context, checkoutRequest, string, string) (checkoutResponse, error)
 	DriverRoute(context.Context, string, string) (routeResponse, error)
-	DriverActiveRoute(context.Context, string) (string, error)
 	RecordDriverLocation(context.Context, string, string, driverLocationRequest) (int64, error)
 	RecordDriverStopEvent(
 		context.Context, string, string, string, driverStopEventRequest,
 	) (driverStopEventResponse, error)
-}
-
-type DriverFraudAlertRepository interface {
-	ListDriverFraudAlerts(context.Context, string, int) ([]DriverFraudAlert, error)
-	ResolveDriverFraudAlert(context.Context, string, string, string) error
-}
-
-type UnifiedRouteRepository interface {
-	FindUnifiedRoute(context.Context, string, string) (string, bool, error)
-	UnifiedRouteCoordinates(context.Context, string) ([]routing.Coordinate, error)
-	CreateUnifiedRoute(context.Context, string, string, []routing.Route) (string, error)
-}
-
-type DriverAssignmentRepository interface {
-	AssignUnifiedDriver(context.Context, string, string, string) (string, error)
-}
-
-type RouteOptimizationRepository interface {
-	RequestRouteOptimization(
-		context.Context, string, string, string,
-	) (RouteOptimization, error)
-	GetRouteOptimization(context.Context, string, string) (RouteOptimization, error)
-	ApproveRouteOptimization(context.Context, string, string, string) (RouteOptimization, error)
-	RouteOptimizationMetrics(context.Context) (RouteOptimizationMetrics, error)
-}
-
-type DriverDirectoryRepository interface {
-	ListDriverProfiles(context.Context, string, int) ([]DriverProfile, error)
-	SetDriverProfile(context.Context, string, string, string, string) (DriverProfile, error)
-}
-
-type DriverRerouteRepository interface {
-	DriverReroutePlan(context.Context, string, string) (driverReroutePlan, error)
-	SaveDriverReroute(
-		context.Context, string, string, driverReroutePlan, string,
-		float64, routing.Route, []dispatch.LocationCoordinate,
-	) error
-}
-
-type ShopperTrackingRepository interface {
-	ShopperOrderTracking(context.Context, string, string) (ShopperTrackingResponse, error)
-}
-
-type driverReroutePlan struct {
-	Current              geoPoint
-	Target               geoPoint
-	PlannedDistanceMiles float64
-	ToSequence           int
-	SampleID             int64
-}
-
-type ShopperTrackingResponse struct {
-	Status           string                        `json:"status"`
-	DriverLocation   *geoPoint                     `json:"driverLocation,omitempty"`
-	ETAMinutes       *int                          `json:"etaMinutes,omitempty"`
-	LastUpdatedAt    *time.Time                    `json:"lastUpdatedAt,omitempty"`
-	RouteCoordinates []dispatch.LocationCoordinate `json:"routeCoordinates,omitempty"`
-}
-
-type DriverFraudAlert struct {
-	ID         string          `json:"id"`
-	RouteID    string          `json:"routeId"`
-	DriverRef  string          `json:"driverRef"`
-	AlertType  string          `json:"alertType"`
-	Severity   string          `json:"severity"`
-	Status     string          `json:"status"`
-	Evidence   json.RawMessage `json:"evidence"`
-	DetectedAt time.Time       `json:"detectedAt"`
-	ResolvedAt *time.Time      `json:"resolvedAt,omitempty"`
-	ResolvedBy string          `json:"resolvedBy,omitempty"`
 }
 
 type NearbyMerchant struct {
@@ -214,10 +153,6 @@ type bundleRequest struct {
 	DropoffRadiusMeters *int    `json:"dropoffRadiusMeters"`
 }
 
-type driverAssignmentRequest struct {
-	DriverRef string `json:"driverRef"`
-}
-
 type bundleStop struct {
 	ID              string  `json:"id"`
 	OrderID         string  `json:"orderId"`
@@ -286,11 +221,12 @@ type geoPoint struct {
 }
 
 type checkoutRequest struct {
-	AnchorStoreLocationID string    `json:"anchorStoreLocationId"`
-	OrderIDs              []string  `json:"orderIds"`
-	Dropoff               geoPoint  `json:"dropoff"`
-	DeliveryWindowStart   time.Time `json:"deliveryWindowStart"`
-	DeliveryWindowEnd     time.Time `json:"deliveryWindowEnd"`
+	PriorityService       priorityChoice `json:"priorityService"`
+	AnchorStoreLocationID string         `json:"anchorStoreLocationId"`
+	OrderIDs              []string       `json:"orderIds"`
+	Dropoff               geoPoint       `json:"dropoff"`
+	DeliveryWindowStart   time.Time      `json:"deliveryWindowStart"`
+	DeliveryWindowEnd     time.Time      `json:"deliveryWindowEnd"`
 }
 
 type checkoutInvoiceLine struct {
@@ -300,6 +236,8 @@ type checkoutInvoiceLine struct {
 }
 
 type checkoutResponse struct {
+	ExtraPickup  *extraPickupSnapshot  `json:"extraPickup,omitempty"`
+	Priority     prioritySnapshot      `json:"priority"`
 	ID           string                `json:"id"`
 	Status       string                `json:"status"`
 	Currency     string                `json:"currency"`
@@ -308,7 +246,7 @@ type checkoutResponse struct {
 }
 
 func New(repo Repository, token string, logger *slog.Logger) http.Handler {
-	s := &Server{repo: repo, token: token, log: logger}
+	s := &Server{repo: repo, token: token, log: logger, osrm: routing.NewOSRMClient(os.Getenv("OSRM_URL"))}
 	return s.handler()
 }
 
@@ -319,32 +257,7 @@ func NewWithPayments(
 	s := &Server{
 		repo: repo, token: token, log: logger,
 		payments: payments, webhookSecret: webhookSecret,
-	}
-	if len(merchantPriceIDs) > 0 {
-		s.merchantPriceID = merchantPriceIDs[0]
-	}
-	return s.handler()
-}
-
-func NewWithRouting(
-	repo Repository, token string, logger *slog.Logger, router OSRMRouter,
-) http.Handler {
-	s := &Server{
-		repo: repo, token: token, log: logger, router: router,
-		rerouter: dispatch.NewReRouter(router),
-	}
-	return s.handler()
-}
-
-func NewWithPaymentsAndRouting(
-	repo Repository, token string, logger *slog.Logger,
-	payments PaymentGateway, webhookSecret string, router OSRMRouter,
-	merchantPriceIDs ...string,
-) http.Handler {
-	s := &Server{
-		repo: repo, token: token, log: logger,
-		payments: payments, webhookSecret: webhookSecret, router: router,
-		rerouter: dispatch.NewReRouter(router),
+		osrm: routing.NewOSRMClient(os.Getenv("OSRM_URL")),
 	}
 	if len(merchantPriceIDs) > 0 {
 		s.merchantPriceID = merchantPriceIDs[0]
@@ -354,17 +267,21 @@ func NewWithPaymentsAndRouting(
 
 func NewWithIntegrations(
 	repo Repository, token string, logger *slog.Logger,
-	payments PaymentGateway, webhookSecret string, router OSRMRouter,
+	payments PaymentGateway, webhookSecret string, router *routing.OSRMClient,
 	merchantPriceID string, screening DriverScreeningProvider,
 ) http.Handler {
+	if router == nil {
+		baseURL := os.Getenv("SHOPSTOPS_OSRM_BASE_URL")
+		if baseURL == "" {
+			baseURL = os.Getenv("OSRM_URL")
+		}
+		router = routing.NewOSRMClient(baseURL)
+	}
 	s := &Server{
 		repo: repo, token: token, log: logger, payments: payments,
-		webhookSecret: webhookSecret, router: router, screening: screening,
+		webhookSecret: webhookSecret, merchantPriceID: merchantPriceID,
+		osrm: router, screening: screening,
 	}
-	if router != nil {
-		s.rerouter = dispatch.NewReRouter(router)
-	}
-	s.merchantPriceID = merchantPriceID
 	return s.handler()
 }
 
@@ -372,7 +289,6 @@ func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.Handle("GET /stores/{storeLocationId}/nearby-merchants", s.authorized(http.HandlerFunc(s.nearbyMerchants)))
-	mux.Handle("GET /stores/nearby-restaurants", s.authorized(http.HandlerFunc(s.nearbyRestaurants)))
 	mux.Handle("GET /stores/{storeLocationId}/catalog", s.authorized(http.HandlerFunc(s.catalogItems)))
 	mux.Handle("POST /orders", s.authorized(http.HandlerFunc(s.createCustomerOrder)))
 	mux.Handle("GET /merchant/store-locations", s.authorized(http.HandlerFunc(s.merchantStoreLocations)))
@@ -380,36 +296,38 @@ func (s *Server) handler() http.Handler {
 	mux.Handle("POST /merchant/catalog", s.authorized(http.HandlerFunc(s.createMerchantCatalogItem)))
 	mux.Handle("PATCH /merchant/catalog/{itemId}", s.authorized(http.HandlerFunc(s.updateMerchantCatalogItem)))
 	mux.Handle("POST /dispatch/bundles", s.authorized(http.HandlerFunc(s.createBundle)))
-	mux.Handle("POST /dispatch/routes/{routeId}/assign", s.authorized(http.HandlerFunc(s.assignDriverToRoute)))
 	mux.Handle("POST /dispatch/routes/{routeId}/optimizations", s.authorized(http.HandlerFunc(s.requestRouteOptimization)))
 	mux.Handle("GET /dispatch/routes/{routeId}/optimizations/{optimizationId}", s.authorized(http.HandlerFunc(s.getRouteOptimization)))
 	mux.Handle("POST /dispatch/routes/{routeId}/optimizations/{optimizationId}/approve", s.authorized(http.HandlerFunc(s.approveRouteOptimization)))
 	mux.Handle("GET /dispatch/route-optimization-metrics", s.authorized(http.HandlerFunc(s.getRouteOptimizationMetrics)))
+	mux.Handle("GET /driver/routes/{routeId}", s.authorized(http.HandlerFunc(s.getDriverRoute)))
+	mux.Handle("POST /driver/routes/{routeId}/location", s.authorized(http.HandlerFunc(s.recordDriverLocation)))
+	mux.Handle("POST /driver/routes/{routeId}/stops/{stopId}/events", s.authorized(http.HandlerFunc(s.recordDriverStopEvent)))
+	mux.Handle("POST /checkouts", s.authorized(http.HandlerFunc(s.createCheckout)))
+	mux.Handle("GET /checkout-pricing/priority", s.authorized(http.HandlerFunc(s.priorityPricing)))
+	mux.Handle("POST /checkouts/{checkoutId}/payment", s.authorized(http.HandlerFunc(s.createCheckoutPayment)))
+	mux.Handle("GET /merchant/subscription", s.authorized(http.HandlerFunc(s.getMerchantSubscription)))
+	mux.Handle("POST /merchant/subscription/setup-intent", s.authorized(http.HandlerFunc(s.createMerchantSetupIntent)))
+	mux.Handle("POST /merchant/subscription", s.authorized(http.HandlerFunc(s.createMerchantSubscription)))
+	mux.Handle("POST /admin/checkouts/{checkoutId}/refund", s.authorized(http.HandlerFunc(s.refundCheckout)))
+	mux.Handle("POST /admin/finance/scenarios", s.authorized(http.HandlerFunc(s.financeScenario)))
+	mux.Handle("GET /admin/finance/costs", s.authorized(http.HandlerFunc(s.financeCosts)))
+	mux.Handle("POST /admin/finance/costs", s.authorized(http.HandlerFunc(s.createFinanceCost)))
+	mux.Handle("POST /admin/shopper/tasks", s.authorized(http.HandlerFunc(s.assignShopperTask)))
+	mux.Handle("GET /admin/shopper/tasks", s.authorized(http.HandlerFunc(s.shopperTasks)))
+	mux.Handle("POST /admin/shopper/tasks/{taskId}/complete", s.authorized(http.HandlerFunc(s.completeShopperTask)))
 	mux.Handle("GET /admin/drivers", s.authorized(http.HandlerFunc(s.listDriverProfiles)))
 	mux.Handle("PUT /admin/drivers/{driverRef}", s.authorized(http.HandlerFunc(s.setDriverProfile)))
 	mux.Handle("POST /admin/drivers/{driverRef}/screenings", s.authorized(http.HandlerFunc(s.startDriverScreening)))
 	mux.Handle("POST /admin/drivers/{driverRef}/screenings/refresh", s.authorized(http.HandlerFunc(s.refreshDriverScreening)))
 	mux.Handle("PUT /admin/drivers/{driverRef}/screenings/review", s.authorized(http.HandlerFunc(s.reviewDriverScreening)))
 	mux.Handle("POST /admin/drivers/{driverRef}/screenings/{screeningId}/reconcile", s.authorized(http.HandlerFunc(s.reconcileDriverScreening)))
-	mux.Handle("GET /driver/routes/{routeId}", s.authorized(http.HandlerFunc(s.getDriverRoute)))
-	mux.Handle("GET /driver/routes/active", s.authorized(http.HandlerFunc(s.getActiveDriverRoute)))
-	mux.Handle("POST /driver/routes/{routeId}/location", s.authorized(http.HandlerFunc(s.recordDriverLocation)))
-	mux.Handle("POST /driver/routes/{routeId}/stops/{stopId}/events", s.authorized(http.HandlerFunc(s.recordDriverStopEvent)))
-	mux.Handle("POST /driver/routes/{routeId}/reroute", s.authorized(http.HandlerFunc(s.rerouteDriver)))
-	mux.Handle("GET /shopper/orders/{orderId}/track", s.authorized(http.HandlerFunc(s.trackShopperOrder)))
-	mux.Handle("GET /admin/driver-fraud-alerts", s.authorized(http.HandlerFunc(s.listDriverFraudAlerts)))
-	mux.Handle("PATCH /admin/driver-fraud-alerts/{alertId}", s.authorized(http.HandlerFunc(s.resolveDriverFraudAlert)))
 	mux.Handle("GET /admin/notifications", s.authorized(http.HandlerFunc(s.listDeliveryMessageLogs)))
 	mux.Handle("POST /admin/notifications/{notificationId}/retry", s.authorized(http.HandlerFunc(s.retryDeliveryMessage)))
 	mux.Handle("PUT /admin/driver-payout-profiles/{driverRef}", s.authorized(http.HandlerFunc(s.upsertDriverPayoutProfile)))
-	mux.Handle("POST /checkouts", s.authorized(http.HandlerFunc(s.createCheckout)))
-	mux.Handle("POST /checkouts/{checkoutId}/payment", s.authorized(http.HandlerFunc(s.createCheckoutPayment)))
-	mux.Handle("POST /checkouts/{checkoutId}/route", s.authorized(http.HandlerFunc(s.createUnifiedRoute)))
-	mux.Handle("GET /merchant/subscription", s.authorized(http.HandlerFunc(s.getMerchantSubscription)))
-	mux.Handle("POST /merchant/subscription/setup-intent", s.authorized(http.HandlerFunc(s.createMerchantSetupIntent)))
-	mux.Handle("POST /merchant/subscription", s.authorized(http.HandlerFunc(s.createMerchantSubscription)))
-	mux.Handle("POST /admin/checkouts/{checkoutId}/refund", s.authorized(http.HandlerFunc(s.refundCheckout)))
 	mux.HandleFunc("POST /webhooks/stripe", s.stripeWebhook)
+	mux.Handle("GET /admin/overview", s.authorized(http.HandlerFunc(s.adminOverview)))
+	mux.Handle("GET /admin/checkouts/{checkoutId}/refund", s.authorized(http.HandlerFunc(s.checkoutRefundStatus)))
 	return mux
 }
 
@@ -468,37 +386,6 @@ func (s *Server) nearbyMerchants(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, merchants)
-}
-
-func (s *Server) nearbyRestaurants(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorizedActorRole(w, r, "customer"); !ok {
-		return
-	}
-	latitude, latErr := strconv.ParseFloat(r.URL.Query().Get("latitude"), 64)
-	longitude, lonErr := strconv.ParseFloat(r.URL.Query().Get("longitude"), 64)
-	if latErr != nil || lonErr != nil || math.IsNaN(latitude) || math.IsInf(latitude, 0) ||
-		math.IsNaN(longitude) || math.IsInf(longitude, 0) ||
-		latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180 {
-		writeError(w, http.StatusBadRequest, "valid latitude and longitude are required")
-		return
-	}
-	radius := 5000
-	if raw := r.URL.Query().Get("radiusMeters"); raw != "" {
-		value, err := strconv.Atoi(raw)
-		if err != nil || value < 100 || value > 20000 {
-			writeError(w, http.StatusBadRequest, "radiusMeters must be between 100 and 20000")
-			return
-		}
-		radius = value
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-	defer cancel()
-	restaurants, err := s.repo.NearbyRestaurants(ctx, latitude, longitude, radius)
-	if err != nil {
-		s.databaseError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, restaurants)
 }
 
 func (s *Server) catalogItems(w http.ResponseWriter, r *http.Request) {
@@ -660,8 +547,9 @@ func validCatalogItemFields(name, description string, price int, volume float64)
 }
 
 func (s *Server) createCustomerOrder(w http.ResponseWriter, r *http.Request) {
-	customerRef, ok := s.authorizedActorRole(w, r, "customer")
-	if !ok {
+	customerRef := strings.TrimSpace(r.Header.Get("X-ShopStops-Actor"))
+	if customerRef == "" || len(customerRef) > 200 {
+		writeError(w, http.StatusBadRequest, "authenticated customer identity is required")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 32*1024)
@@ -732,9 +620,6 @@ func (s *Server) createCustomerOrder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) createBundle(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorizedActorRoles(w, r, "dispatch", "admin"); !ok {
-		return
-	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
 	var request bundleRequest
 	decoder := json.NewDecoder(r.Body)
@@ -825,9 +710,19 @@ func (s *Server) createCheckout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if request.PriorityService {
+		if _, ok := s.repo.(interface{ PriorityPricing() PriorityConfig }); !ok {
+			writeError(w, http.StatusConflict, "priority service is unavailable")
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	response, err := s.repo.CreateCheckout(ctx, request, customerRef, idempotencyKey)
+	if errors.Is(err, ErrPriorityUnavailable) {
+		writeError(w, http.StatusConflict, "priority service is unavailable")
+		return
+	}
 	if errors.Is(err, ErrConflict) {
 		writeError(w, http.StatusConflict, "checkout orders are not eligible or key conflicts")
 		return
@@ -839,302 +734,38 @@ func (s *Server) createCheckout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
-func (s *Server) createUnifiedRoute(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorizedActorRoles(w, r, "dispatch", "admin"); !ok {
+func (s *Server) hydrateRouteLegs(ctx context.Context, route *routeResponse) {
+	if route == nil || len(route.Stops) < 2 || len(route.Legs) > 0 || s.osrm == nil {
 		return
 	}
-	checkoutID := r.PathValue("checkoutId")
-	if !isUUID(checkoutID) {
-		writeError(w, http.StatusBadRequest, "valid checkout ID is required")
-		return
+	points := make([]routing.Coordinate, 0, len(route.Stops))
+	for _, stop := range route.Stops {
+		points = append(points, routing.Coordinate{Latitude: stop.Latitude, Longitude: stop.Longitude})
 	}
-	idempotencyKey := r.Header.Get("Idempotency-Key")
-	if idempotencyKey == "" || len(idempotencyKey) > 200 ||
-		strings.TrimSpace(idempotencyKey) != idempotencyKey {
-		writeError(w, http.StatusBadRequest, "valid Idempotency-Key header is required")
-		return
-	}
-	repository, ok := s.repo.(UnifiedRouteRepository)
-	if !ok {
-		writeError(w, http.StatusServiceUnavailable, "route creation is unavailable")
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-	defer cancel()
-	routeID, found, err := repository.FindUnifiedRoute(ctx, checkoutID, idempotencyKey)
-	if errors.Is(err, ErrConflict) {
-		writeError(w, http.StatusConflict, "route idempotency key conflicts with another checkout")
-		return
-	}
+	legs, err := s.osrm.RouteLegs(ctx, points)
 	if err != nil {
-		s.databaseError(w, err)
+		if s.log != nil {
+			s.log.Warn("osrm route lookup failed", "route_id", route.ID, "error", err)
+		}
 		return
 	}
-	if found {
-		writeJSON(w, http.StatusOK, map[string]string{
-			"routeId": routeID, "checkoutId": checkoutID, "routingProvider": "osrm",
+	route.Provider = "osrm"
+	route.Legs = make([]routeLeg, 0, len(legs))
+	for i, leg := range legs {
+		route.Legs = append(route.Legs, routeLeg{
+			FromSequence:    i + 1,
+			ToSequence:      i + 2,
+			DistanceMeters:  leg.DistanceMeters,
+			DurationSeconds: leg.DurationSeconds,
+			Provider:        leg.Provider,
 		})
-		return
-	}
-	if s.router == nil {
-		writeError(w, http.StatusServiceUnavailable, "OSRM routing is unavailable")
-		return
-	}
-
-	coordinates, err := repository.UnifiedRouteCoordinates(ctx, checkoutID)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		writeError(w, http.StatusNotFound, "checkout not found")
-		return
-	case errors.Is(err, ErrConflict):
-		writeError(w, http.StatusConflict, "checkout is not eligible for routing")
-		return
-	case err != nil:
-		s.databaseError(w, err)
-		return
-	}
-	if len(coordinates) != 3 {
-		s.log.Error("route coordinate query returned an invalid stop count", "checkout_id", checkoutID)
-		writeError(w, http.StatusInternalServerError, "route could not be created")
-		return
-	}
-
-	type legResult struct {
-		index int
-		route routing.Route
-		err   error
-	}
-	routeCtx, cancelRoutes := context.WithCancel(ctx)
-	results := make(chan legResult, 2)
-	for i := range 2 {
-		go func(index int) {
-			route, err := s.router.Route(
-				routeCtx, coordinates[index:index+2],
-			)
-			results <- legResult{index: index, route: route, err: err}
-		}(i)
-	}
-	legs := make([]routing.Route, 2)
-	var routeErr error
-	for range 2 {
-		result := <-results
-		legs[result.index] = result.route
-		if result.err != nil && routeErr == nil {
-			routeErr = result.err
-			cancelRoutes()
-		}
-	}
-	cancelRoutes()
-	if routeErr != nil {
-		if errors.Is(routeErr, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			writeError(w, http.StatusGatewayTimeout, "OSRM routing timed out")
-		} else {
-			s.log.Error("OSRM route request failed", "error", routeErr)
-			writeError(w, http.StatusBadGateway, "route could not be calculated")
-		}
-		return
-	}
-	for _, leg := range legs {
-		if !validPersistedRouteMeasurement(leg.DistanceMeters) ||
-			!validPersistedRouteMeasurement(leg.DurationSeconds) {
-			writeError(w, http.StatusBadGateway, "OSRM returned invalid route measurements")
-			return
-		}
-	}
-	routeID, err = repository.CreateUnifiedRoute(ctx, checkoutID, idempotencyKey, legs)
-	switch {
-	case errors.Is(err, ErrConflict):
-		writeError(w, http.StatusConflict, "route idempotency key conflicts with another checkout")
-	case err != nil:
-		s.databaseError(w, err)
-	default:
-		writeJSON(w, http.StatusCreated, map[string]string{
-			"routeId": routeID, "checkoutId": checkoutID, "routingProvider": "osrm",
-		})
-	}
-}
-
-func (s *Server) assignDriverToRoute(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.authorizedActorRoles(w, r, "dispatch", "admin")
-	if !ok {
-		return
-	}
-	routeID := r.PathValue("routeId")
-	if !isUUID(routeID) {
-		writeError(w, http.StatusBadRequest, "valid route ID is required")
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 8*1024)
-	var request driverAssignmentRequest
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&request); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "request body must contain one JSON object")
-		return
-	}
-	request.DriverRef = strings.TrimSpace(request.DriverRef)
-	if request.DriverRef == "" || len(request.DriverRef) > 200 {
-		writeError(w, http.StatusBadRequest, "valid driver identity is required")
-		return
-	}
-	repository, ok := s.repo.(DriverAssignmentRepository)
-	if !ok {
-		writeError(w, http.StatusServiceUnavailable, "driver assignment is unavailable")
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-	defer cancel()
-	routeStatus, err := repository.AssignUnifiedDriver(ctx, routeID, request.DriverRef, actor)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		writeError(w, http.StatusNotFound, "route not found")
-	case errors.Is(err, ErrConflict):
-		writeError(w, http.StatusConflict, "route or driver is not available for assignment")
-	case err != nil:
-		s.databaseError(w, err)
-	default:
-		writeJSON(w, http.StatusOK, map[string]string{
-			"routeId": routeID, "driverRef": request.DriverRef, "status": routeStatus,
-		})
-	}
-}
-
-func validPersistedRouteMeasurement(value float64) bool {
-	return !math.IsNaN(value) && !math.IsInf(value, 0) &&
-		value >= 0 && value <= math.MaxInt32
-}
-
-func (s *Server) rerouteDriver(w http.ResponseWriter, r *http.Request) {
-	driverRef, ok := s.authorizedActorRole(w, r, "driver")
-	if !ok {
-		return
-	}
-	routeID := r.PathValue("routeId")
-	if !isUUID(routeID) {
-		writeError(w, http.StatusBadRequest, "valid route ID is required")
-		return
-	}
-	idempotencyKey := r.Header.Get("Idempotency-Key")
-	if idempotencyKey == "" || len(idempotencyKey) > 200 ||
-		strings.TrimSpace(idempotencyKey) != idempotencyKey {
-		writeError(w, http.StatusBadRequest, "valid Idempotency-Key header is required")
-		return
-	}
-	repository, ok := s.repo.(DriverRerouteRepository)
-	if !ok {
-		writeError(w, http.StatusServiceUnavailable, "driver rerouting is unavailable")
-		return
-	}
-	if s.rerouter == nil {
-		writeError(w, http.StatusServiceUnavailable, "OSRM routing is unavailable")
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-	defer cancel()
-	plan, err := repository.DriverReroutePlan(ctx, routeID, driverRef)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		writeError(w, http.StatusNotFound, "route not found")
-		return
-	case errors.Is(err, ErrForbidden):
-		writeError(w, http.StatusForbidden, "route is not assigned to this driver")
-		return
-	case errors.Is(err, ErrConflict):
-		writeError(w, http.StatusConflict, "route needs an active stop and a fresh GPS sample to reroute")
-		return
-	case err != nil:
-		s.databaseError(w, err)
-		return
-	}
-	rerouted, coordinates, deviationMiles, route, err :=
-		s.rerouter.EvaluateCourseCorrectionDetails(
-			ctx, routeID,
-			plan.Current.Longitude, plan.Current.Latitude,
-			plan.Target.Longitude, plan.Target.Latitude,
-			plan.PlannedDistanceMiles,
-		)
-	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			writeError(w, http.StatusGatewayTimeout, "OSRM rerouting timed out")
-		} else {
-			s.log.Error("OSRM reroute request failed", "error", err)
-			writeError(w, http.StatusBadGateway, "route could not be recalculated")
-		}
-		return
-	}
-	if !rerouted {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"routeId": routeID, "rerouted": false, "deviationMiles": deviationMiles,
-		})
-		return
-	}
-	if len(coordinates) < 2 || !validPersistedRouteMeasurement(route.DistanceMeters) ||
-		!validPersistedRouteMeasurement(route.DurationSeconds) {
-		writeError(w, http.StatusBadGateway, "OSRM returned invalid route geometry or measurements")
-		return
-	}
-	if err := repository.SaveDriverReroute(
-		ctx, routeID, driverRef, plan, idempotencyKey,
-		deviationMiles, route, coordinates,
-	); err != nil {
-		switch {
-		case errors.Is(err, ErrForbidden):
-			writeError(w, http.StatusForbidden, "route is not assigned to this driver")
-		case errors.Is(err, ErrConflict):
-			writeError(w, http.StatusConflict, "route or GPS sample changed during rerouting")
-		default:
-			s.databaseError(w, err)
-		}
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"routeId": routeID, "rerouted": true, "deviationMiles": deviationMiles,
-		"distanceMeters":   int(math.Round(route.DistanceMeters)),
-		"durationSeconds":  int(math.Round(route.DurationSeconds)),
-		"routeCoordinates": coordinates,
-	})
-}
-
-func (s *Server) trackShopperOrder(w http.ResponseWriter, r *http.Request) {
-	customerRef, ok := s.authorizedActorRole(w, r, "customer")
-	if !ok {
-		return
-	}
-	orderID := r.PathValue("orderId")
-	if !isUUID(orderID) {
-		writeError(w, http.StatusBadRequest, "valid order ID is required")
-		return
-	}
-	repository, ok := s.repo.(ShopperTrackingRepository)
-	if !ok {
-		writeError(w, http.StatusServiceUnavailable, "shopper tracking is unavailable")
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-	defer cancel()
-	tracking, err := repository.ShopperOrderTracking(ctx, orderID, customerRef)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		writeError(w, http.StatusNotFound, "order not found")
-	case err != nil:
-		s.databaseError(w, err)
-	default:
-		writeJSON(w, http.StatusOK, tracking)
 	}
 }
 
 func (s *Server) getDriverRoute(w http.ResponseWriter, r *http.Request) {
 	routeID := r.PathValue("routeId")
-	driverRef, ok := s.authorizedActorRole(w, r, "driver")
-	if !ok {
-		return
-	}
-
-	if !isUUID(routeID) {
+	driverRef := strings.TrimSpace(r.Header.Get("X-ShopStops-Actor"))
+	if !isUUID(routeID) || driverRef == "" || len(driverRef) > 200 {
 		writeError(w, http.StatusBadRequest, "valid route and authenticated driver are required")
 		return
 	}
@@ -1153,43 +784,14 @@ func (s *Server) getDriverRoute(w http.ResponseWriter, r *http.Request) {
 		s.databaseError(w, err)
 		return
 	}
+	s.hydrateRouteLegs(ctx, &route)
 	writeJSON(w, http.StatusOK, route)
-}
-
-func (s *Server) getActiveDriverRoute(w http.ResponseWriter, r *http.Request) {
-	driverRef, ok := s.authorizedActorRole(w, r, "driver")
-	if !ok {
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-	defer cancel()
-	routeID, err := s.repo.DriverActiveRoute(ctx, driverRef)
-	if errors.Is(err, ErrNotFound) {
-		writeError(w, http.StatusNotFound, "no active assigned route")
-		return
-	}
-	if err != nil {
-		s.databaseError(w, err)
-		return
-	}
-	route, err := s.repo.DriverRoute(ctx, routeID, driverRef)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		writeError(w, http.StatusNotFound, "no active assigned route")
-	case err != nil:
-		s.databaseError(w, err)
-	default:
-		writeJSON(w, http.StatusOK, route)
-	}
 }
 
 func (s *Server) recordDriverLocation(w http.ResponseWriter, r *http.Request) {
 	routeID := r.PathValue("routeId")
-	driverRef, ok := s.authorizedActorRole(w, r, "driver")
-	if !ok {
-		return
-	}
-	if !isUUID(routeID) {
+	driverRef := strings.TrimSpace(r.Header.Get("X-ShopStops-Actor"))
+	if !isUUID(routeID) || driverRef == "" || len(driverRef) > 200 {
 		writeError(w, http.StatusBadRequest, "valid route and authenticated driver are required")
 		return
 	}
@@ -1233,11 +835,8 @@ func (s *Server) recordDriverLocation(w http.ResponseWriter, r *http.Request) {
 func (s *Server) recordDriverStopEvent(w http.ResponseWriter, r *http.Request) {
 	routeID := r.PathValue("routeId")
 	stopID := r.PathValue("stopId")
-	driverRef, ok := s.authorizedActorRole(w, r, "driver")
-	if !ok {
-		return
-	}
-	if !isUUID(routeID) || !isUUID(stopID) {
+	driverRef := strings.TrimSpace(r.Header.Get("X-ShopStops-Actor"))
+	if !isUUID(routeID) || !isUUID(stopID) || driverRef == "" || len(driverRef) > 200 {
 		writeError(w, http.StatusBadRequest, "valid route, stop, and authenticated driver are required")
 		return
 	}
@@ -1276,97 +875,22 @@ func (s *Server) recordDriverStopEvent(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) listDriverFraudAlerts(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.authorizedActorRole(w, r, "admin"); !ok {
-		return
-	}
-	status := r.URL.Query().Get("status")
-	if status != "" && status != "open" && status != "reviewed" && status != "dismissed" {
-		writeError(w, http.StatusBadRequest, "status must be open, reviewed, or dismissed")
-		return
-	}
-	limit := 50
-	if raw := r.URL.Query().Get("limit"); raw != "" {
-		value, err := strconv.Atoi(raw)
-		if err != nil || value < 1 || value > 100 {
-			writeError(w, http.StatusBadRequest, "limit must be between 1 and 100")
-			return
-		}
-		limit = value
-	}
-	repository, ok := s.repo.(DriverFraudAlertRepository)
-	if !ok {
-		writeError(w, http.StatusServiceUnavailable, "driver fraud monitoring is unavailable")
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-	alerts, err := repository.ListDriverFraudAlerts(ctx, status, limit)
-	if err != nil {
-		s.databaseError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, alerts)
-}
-
-func (s *Server) resolveDriverFraudAlert(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.authorizedActorRole(w, r, "admin")
-	if !ok {
-		return
-	}
-	alertID := r.PathValue("alertId")
-	if !isUUID(alertID) {
-		writeError(w, http.StatusBadRequest, "invalid alert ID")
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 8*1024)
-	var request struct {
-		Status string `json:"status"`
-	}
-	decoder := json.NewDecoder(r.Body)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&request); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
-		return
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "request body must contain one JSON object")
-		return
-	}
-	if request.Status != "reviewed" && request.Status != "dismissed" {
-		writeError(w, http.StatusBadRequest, "status must be reviewed or dismissed")
-		return
-	}
-	repository, ok := s.repo.(DriverFraudAlertRepository)
-	if !ok {
-		writeError(w, http.StatusServiceUnavailable, "driver fraud monitoring is unavailable")
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-	err := repository.ResolveDriverFraudAlert(ctx, alertID, actor, request.Status)
-	switch {
-	case errors.Is(err, ErrNotFound):
-		writeError(w, http.StatusNotFound, "driver fraud alert not found")
-	case errors.Is(err, ErrConflict):
-		writeError(w, http.StatusConflict, "driver fraud alert is already resolved")
-	case err != nil:
-		s.databaseError(w, err)
-	default:
-		writeJSON(w, http.StatusOK, map[string]string{"id": alertID, "status": request.Status})
-	}
-}
-
 type PostgresRepository struct {
 	db               *sql.DB
 	deliveryFeeCents int
 	serviceFeeCents  int
+	priority         PriorityConfig
+	extraPickup      ExtraPickupConfig
 }
 
-func NewPostgresRepository(db *sql.DB, deliveryFeeCents, serviceFeeCents int) *PostgresRepository {
-	return &PostgresRepository{
+func NewPostgresRepository(db *sql.DB, deliveryFeeCents, serviceFeeCents int, priorities ...PriorityConfig) *PostgresRepository {
+	p := &PostgresRepository{
 		db: db, deliveryFeeCents: deliveryFeeCents, serviceFeeCents: serviceFeeCents,
 	}
+	if len(priorities) > 0 {
+		p.priority = priorities[0]
+	}
+	return p
 }
 
 func (p *PostgresRepository) PingContext(ctx context.Context) error {
@@ -1408,56 +932,6 @@ func (p *PostgresRepository) NearbyMerchants(
 		return nil, err
 	}
 	return merchants, nil
-}
-
-func (p *PostgresRepository) NearbyRestaurants(
-	ctx context.Context, latitude, longitude float64, radius int,
-) ([]NearbyMerchant, error) {
-	rows, err := p.db.QueryContext(ctx, `
-		SELECT merchant.id::text, merchant.name, merchant.merchant_type,
-		       store.id::text,
-		       ST_Distance(
-		           store.location,
-		           ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography
-		       )
-		FROM store_locations store
-		JOIN merchants merchant
-		  ON merchant.id = store.merchant_id AND merchant.active
-		JOIN merchant_storefront_visibility visibility
-		  ON visibility.merchant_id = merchant.id AND visibility.visible
-		WHERE store.active
-		  AND merchant.merchant_type = 'restaurant'
-		  AND ST_DWithin(
-		      store.location,
-		      ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography,
-		      $3
-		  )
-		  AND EXISTS (
-		      SELECT 1 FROM delivery_zones zone
-		      WHERE zone.enabled AND ST_Covers(zone.boundary, store.location::geometry)
-		  )
-		ORDER BY store.location <-> ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography,
-		         store.id
-		LIMIT 50`, longitude, latitude, radius)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	restaurants := make([]NearbyMerchant, 0)
-	for rows.Next() {
-		var restaurant NearbyMerchant
-		if err := rows.Scan(
-			&restaurant.MerchantID, &restaurant.Name, &restaurant.MerchantType,
-			&restaurant.StoreLocation, &restaurant.DistanceMeters,
-		); err != nil {
-			return nil, err
-		}
-		restaurants = append(restaurants, restaurant)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return restaurants, nil
 }
 
 func (p *PostgresRepository) CatalogItems(
@@ -1764,15 +1238,20 @@ func (p *PostgresRepository) CreateCheckout(
 	var checkoutID string
 	err = tx.QueryRowContext(ctx, `
 		SELECT create_unified_checkout(
-			$1, $2, $3::uuid[], $4, $5, $6, $7, $8, $9, $10
+			$1, $2, $3::uuid[], $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
 		)`,
 		customerRef, request.AnchorStoreLocationID, request.OrderIDs,
 		request.Dropoff.Latitude, request.Dropoff.Longitude,
 		request.DeliveryWindowStart, request.DeliveryWindowEnd,
 		p.deliveryFeeCents, p.serviceFeeCents, idempotencyKey,
+		request.PriorityService, p.priority.enabled, p.priority.shoppingCents, p.priority.deliveryCents,
+		p.extraPickup.enabled,
 	).Scan(&checkoutID)
 	if err != nil {
 		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "P0001" && pgErr.Message == "priority service is unavailable" {
+			return checkoutResponse{}, ErrPriorityUnavailable
+		}
 		if errors.As(err, &pgErr) && pgErr.Code == "P0001" {
 			return checkoutResponse{}, ErrConflict
 		}
@@ -1780,6 +1259,25 @@ func (p *PostgresRepository) CreateCheckout(
 	}
 
 	response := checkoutResponse{ID: checkoutID, InvoiceLines: make([]checkoutInvoiceLine, 0)}
+	var extra extraPickupSnapshot
+	err = tx.QueryRowContext(ctx, `SELECT test_only, merchandise_subtotal_cents, additional_pickups,
+	    rate_basis_points, amount_cents FROM checkout_extra_pickup_snapshots WHERE checkout_id = $1`, checkoutID).
+		Scan(&extra.TestOnly, &extra.MerchandiseSubtotalCents, &extra.AdditionalPickups, &extra.RateBasisPoints, &extra.AmountCents)
+	if err == nil {
+		response.ExtraPickup = &extra
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return checkoutResponse{}, err
+	}
+	if err := tx.QueryRowContext(ctx, `
+		SELECT selected, test_only, shopping_cents, delivery_cents,
+		       shopper_allocation_cents, driver_allocation_cents, allocation_status
+		FROM checkout_priority_snapshots WHERE checkout_id = $1`, checkoutID,
+	).Scan(&response.Priority.Selected, &response.Priority.TestOnly,
+		&response.Priority.ShoppingCents, &response.Priority.DeliveryCents,
+		&response.Priority.ShopperAllocationCents, &response.Priority.DriverAllocationCents,
+		&response.Priority.AllocationStatus); err != nil {
+		return checkoutResponse{}, err
+	}
 	if err := tx.QueryRowContext(ctx, `
 		SELECT status, currency FROM unified_checkouts WHERE id = $1`, checkoutID,
 	).Scan(&response.Status, &response.Currency); err != nil {
@@ -1813,467 +1311,6 @@ func (p *PostgresRepository) CreateCheckout(
 	rows.Close()
 	if err := tx.Commit(); err != nil {
 		return checkoutResponse{}, err
-	}
-	return response, nil
-}
-
-func (p *PostgresRepository) FindUnifiedRoute(
-	ctx context.Context, checkoutID, idempotencyKey string,
-) (string, bool, error) {
-	var routeID, routeCheckoutID string
-	err := p.db.QueryRowContext(ctx, `
-		SELECT id, checkout_id
-		FROM unified_delivery_routes
-		WHERE idempotency_key = $1`, idempotencyKey,
-	).Scan(&routeID, &routeCheckoutID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	if routeCheckoutID != checkoutID {
-		return "", false, ErrConflict
-	}
-	return routeID, true, nil
-}
-
-func (p *PostgresRepository) UnifiedRouteCoordinates(
-	ctx context.Context, checkoutID string,
-) ([]routing.Coordinate, error) {
-	var status string
-	err := p.db.QueryRowContext(ctx,
-		`SELECT status FROM unified_checkouts WHERE id = $1`, checkoutID,
-	).Scan(&status)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	if status != "paid" {
-		return nil, ErrConflict
-	}
-
-	rows, err := p.db.QueryContext(ctx, `
-		WITH checkout_data AS (
-			SELECT c.id, c.dropoff_location, a.id AS anchor_store_id,
-			       a.merchant_id AS anchor_merchant_id, a.location AS anchor_location
-			FROM unified_checkouts c
-			JOIN store_locations a ON a.id = c.anchor_store_location_id AND a.active
-			JOIN merchants am ON am.id = a.merchant_id
-				AND am.active AND am.merchant_type = 'restaurant'
-			WHERE c.id = $1 AND c.status = 'paid'
-			  AND EXISTS (
-				SELECT 1
-				FROM checkout_orders co
-				JOIN orders o ON o.id = co.order_id
-				JOIN store_locations anchor_order_store
-					ON anchor_order_store.id = o.store_location_id
-				WHERE co.checkout_id = c.id
-				  AND anchor_order_store.merchant_id = a.merchant_id
-			  )
-		),
-		partner_info AS (
-			SELECT count(DISTINCT s.merchant_id) AS merchant_count
-			FROM checkout_data c
-			JOIN checkout_orders co ON co.checkout_id = c.id
-			JOIN orders o ON o.id = co.order_id
-			JOIN store_locations s ON s.id = o.store_location_id AND s.active
-			WHERE s.merchant_id <> c.anchor_merchant_id
-		),
-		partner_store AS (
-			SELECT s.location
-			FROM checkout_data c
-			JOIN checkout_orders co ON co.checkout_id = c.id
-			JOIN orders o ON o.id = co.order_id
-			JOIN store_locations s ON s.id = o.store_location_id AND s.active
-			WHERE s.merchant_id <> c.anchor_merchant_id
-			ORDER BY s.id
-			LIMIT 1
-		),
-		stop_coordinates AS (
-			SELECT 1 AS sequence, ST_Y(anchor_location::geometry) AS latitude,
-			       ST_X(anchor_location::geometry) AS longitude
-			FROM checkout_data, partner_info WHERE merchant_count = 1
-			UNION ALL
-			SELECT 2, ST_Y(location::geometry), ST_X(location::geometry)
-			FROM partner_store, partner_info WHERE merchant_count = 1
-			UNION ALL
-			SELECT 3, ST_Y(dropoff_location::geometry), ST_X(dropoff_location::geometry)
-			FROM checkout_data, partner_info WHERE merchant_count = 1
-		)
-		SELECT latitude, longitude
-		FROM stop_coordinates
-		ORDER BY sequence`, checkoutID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	coordinates := make([]routing.Coordinate, 0, 3)
-	for rows.Next() {
-		var coordinate routing.Coordinate
-		if err := rows.Scan(&coordinate.Latitude, &coordinate.Longitude); err != nil {
-			return nil, err
-		}
-		coordinates = append(coordinates, coordinate)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(coordinates) != 3 {
-		return nil, ErrConflict
-	}
-	return coordinates, nil
-}
-
-func (p *PostgresRepository) CreateUnifiedRoute(
-	ctx context.Context, checkoutID, idempotencyKey string, legs []routing.Route,
-) (string, error) {
-	if len(legs) != 2 {
-		return "", ErrConflict
-	}
-	tx, err := p.db.BeginTx(ctx, nil)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
-	var routeID string
-	err = tx.QueryRowContext(ctx,
-		`SELECT create_unified_route($1, $2, 'osrm')`,
-		checkoutID, idempotencyKey,
-	).Scan(&routeID)
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "P0001" {
-			return "", ErrConflict
-		}
-		return "", err
-	}
-	var routeCheckoutID string
-	if err := tx.QueryRowContext(ctx,
-		`SELECT checkout_id FROM unified_delivery_routes WHERE id = $1 FOR UPDATE`,
-		routeID,
-	).Scan(&routeCheckoutID); err != nil {
-		return "", err
-	}
-	if routeCheckoutID != checkoutID {
-		return "", ErrConflict
-	}
-	for i, leg := range legs {
-		if !validPersistedRouteMeasurement(leg.DistanceMeters) ||
-			!validPersistedRouteMeasurement(leg.DurationSeconds) ||
-			len(leg.Coordinates) < 2 {
-			return "", ErrConflict
-		}
-		geometry, err := json.Marshal(leg.Coordinates)
-		if err != nil {
-			return "", err
-		}
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO unified_route_legs (
-				route_id, from_sequence, to_sequence, distance_meters,
-				duration_seconds, provider, geometry
-			) VALUES ($1, $2, $3, $4, $5, 'osrm', $6::jsonb)
-			ON CONFLICT (route_id, from_sequence) DO NOTHING`,
-			routeID, i+1, i+2,
-			int(math.Round(leg.DistanceMeters)), int(math.Round(leg.DurationSeconds)),
-			string(geometry),
-		)
-		if err != nil {
-			return "", err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE unified_delivery_routes SET status = 'routed'
-		WHERE id = $1 AND status = 'planned'`, routeID); err != nil {
-		return "", err
-	}
-	if err := tx.Commit(); err != nil {
-		return "", err
-	}
-	return routeID, nil
-}
-
-func (p *PostgresRepository) DriverReroutePlan(
-	ctx context.Context, routeID, driverRef string,
-) (driverReroutePlan, error) {
-	var exists bool
-	if err := p.db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM unified_delivery_routes WHERE id = $1)`, routeID,
-	).Scan(&exists); err != nil {
-		return driverReroutePlan{}, err
-	}
-	if !exists {
-		return driverReroutePlan{}, ErrNotFound
-	}
-	if err := p.db.QueryRowContext(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM unified_delivery_routes
-			WHERE id = $1 AND driver_ref = $2
-		)`, routeID, driverRef,
-	).Scan(&exists); err != nil {
-		return driverReroutePlan{}, err
-	}
-	if !exists {
-		return driverReroutePlan{}, ErrForbidden
-	}
-
-	var plan driverReroutePlan
-	err := p.db.QueryRowContext(ctx, `
-		SELECT ST_Y(sample.location::geometry), ST_X(sample.location::geometry),
-		       sample.id, stop.sequence,
-		       ST_Y(stop.location::geometry), ST_X(stop.location::geometry),
-		       leg.distance_meters / 1609.344
-		FROM unified_delivery_routes route
-		JOIN LATERAL (
-			SELECT id, sequence, status, location
-			FROM unified_route_stops
-			WHERE route_id = route.id AND status <> 'completed'
-			ORDER BY sequence LIMIT 1
-		) stop ON true
-		JOIN unified_route_legs leg
-		  ON leg.route_id = route.id AND leg.to_sequence = stop.sequence
-		 AND leg.from_sequence = stop.sequence - 1
-		JOIN LATERAL (
-			SELECT id, location, observed_at
-			FROM driver_location_samples
-			WHERE route_id = route.id AND driver_ref = route.driver_ref
-			  AND observed_at >= now() - interval '60 seconds'
-			  AND observed_at <= now() + interval '1 minute'
-			ORDER BY observed_at DESC, id DESC LIMIT 1
-		) sample ON true
-		WHERE route.id = $1 AND route.driver_ref = $2
-		  AND route.status = 'in_progress'
-		  AND stop.status = 'pending' AND stop.sequence > 1`,
-		routeID, driverRef,
-	).Scan(
-		&plan.Current.Latitude, &plan.Current.Longitude, &plan.SampleID,
-		&plan.ToSequence, &plan.Target.Latitude, &plan.Target.Longitude,
-		&plan.PlannedDistanceMiles,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return driverReroutePlan{}, ErrConflict
-	}
-	if err != nil {
-		return driverReroutePlan{}, err
-	}
-	return plan, nil
-}
-
-func (p *PostgresRepository) SaveDriverReroute(
-	ctx context.Context, routeID, driverRef string, plan driverReroutePlan,
-	idempotencyKey string, deviationMiles float64, route routing.Route,
-	coordinates []dispatch.LocationCoordinate,
-) error {
-	geometry, err := json.Marshal(coordinates)
-	if err != nil {
-		return err
-	}
-	tx, err := p.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	var assignedDriver, routeStatus string
-	err = tx.QueryRowContext(ctx, `
-		SELECT driver_ref, status
-		FROM unified_delivery_routes WHERE id = $1 FOR UPDATE`, routeID,
-	).Scan(&assignedDriver, &routeStatus)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if assignedDriver != driverRef {
-		return ErrForbidden
-	}
-	var existingRouteID, existingDriverRef string
-	var existingSampleID int64
-	err = tx.QueryRowContext(ctx, `
-		SELECT route_id, driver_ref, sample_id
-		FROM driver_route_reroutes WHERE idempotency_key = $1`,
-		idempotencyKey,
-	).Scan(&existingRouteID, &existingDriverRef, &existingSampleID)
-	if err == nil {
-		if existingRouteID == routeID && existingDriverRef == driverRef &&
-			existingSampleID == plan.SampleID {
-			return nil
-		}
-		return ErrConflict
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if routeStatus != "in_progress" {
-		return ErrConflict
-	}
-	var latestSampleID int64
-	err = tx.QueryRowContext(ctx, `
-		SELECT id FROM driver_location_samples
-		WHERE route_id = $1 AND driver_ref = $2
-		  AND observed_at >= now() - interval '60 seconds'
-		  AND observed_at <= now() + interval '1 minute'
-		ORDER BY observed_at DESC, id DESC LIMIT 1`,
-		routeID, driverRef,
-	).Scan(&latestSampleID)
-	if err != nil || latestSampleID != plan.SampleID {
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		return ErrConflict
-	}
-	var activeSequence int
-	var activeStatus string
-	err = tx.QueryRowContext(ctx, `
-		SELECT sequence, status
-		FROM unified_route_stops
-		WHERE route_id = $1 AND status <> 'completed'
-		ORDER BY sequence LIMIT 1`,
-		routeID,
-	).Scan(&activeSequence, &activeStatus)
-	if err != nil || activeSequence != plan.ToSequence || activeStatus != "pending" {
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		return ErrConflict
-	}
-	result, err := tx.ExecContext(ctx, `
-		UPDATE unified_route_legs
-		SET distance_meters = $3, duration_seconds = $4, provider = 'osrm',
-		    geometry = $5::jsonb
-		WHERE route_id = $1 AND from_sequence = $2`,
-		routeID, plan.ToSequence-1,
-		int(math.Round(route.DistanceMeters)), int(math.Round(route.DurationSeconds)),
-		string(geometry),
-	)
-	if err != nil {
-		return err
-	}
-	updated, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if updated != 1 {
-		return ErrConflict
-	}
-	var rerouteID string
-	err = tx.QueryRowContext(ctx, `
-		INSERT INTO driver_route_reroutes (
-			route_id, driver_ref, sample_id, to_sequence, idempotency_key,
-			driver_location, deviation_miles, distance_meters, duration_seconds, geometry
-		)
-		SELECT $1, $2, sample.id, $4, $5, sample.location,
-		       $6, $7, $8, $9::jsonb
-		FROM driver_location_samples sample
-		WHERE sample.id = $3 AND sample.route_id = $1 AND sample.driver_ref = $2
-		RETURNING id`,
-		routeID, driverRef, plan.SampleID, plan.ToSequence, idempotencyKey,
-		deviationMiles, int(math.Round(route.DistanceMeters)),
-		int(math.Round(route.DurationSeconds)), string(geometry),
-	).Scan(&rerouteID)
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return ErrConflict
-		}
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload)
-		VALUES ('unified_delivery_route', $1, 'delivery.route.rerouted',
-		        jsonb_build_object(
-		          'routeId', $1, 'rerouteId', $2, 'toSequence', $3,
-		          'distanceMeters', $4, 'durationSeconds', $5
-		        ))`,
-		routeID, rerouteID, plan.ToSequence,
-		int(math.Round(route.DistanceMeters)), int(math.Round(route.DurationSeconds)),
-	); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func (p *PostgresRepository) ShopperOrderTracking(
-	ctx context.Context, orderID, customerRef string,
-) (ShopperTrackingResponse, error) {
-	var response ShopperTrackingResponse
-	var latitude, longitude sql.NullFloat64
-	var observedAt sql.NullTime
-	var etaMinutes sql.NullInt64
-	var geometry sql.NullString
-	err := p.db.QueryRowContext(ctx, `
-		SELECT COALESCE(route.status, 'awaiting_route'),
-		       ST_Y(sample.location::geometry), ST_X(sample.location::geometry),
-		       sample.observed_at,
-		       CASE WHEN route.status = 'completed' THEN 0
-		            WHEN route.id IS NULL THEN NULL
-		            ELSE ceil(COALESCE(sum(leg.duration_seconds), 0) / 60.0)::bigint
-		       END,
-		       COALESCE(reroute.geometry, planned_path.geometry)::text
-		FROM orders order_record
-		LEFT JOIN checkout_orders co ON co.order_id = order_record.id
-		LEFT JOIN unified_delivery_routes route ON route.checkout_id = co.checkout_id
-		LEFT JOIN LATERAL (
-			SELECT location, observed_at
-			FROM driver_location_samples
-			WHERE route_id = route.id AND route.status = 'in_progress'
-			  AND observed_at >= now() - interval '60 seconds'
-			  AND observed_at <= now() + interval '1 minute'
-			ORDER BY observed_at DESC, id DESC LIMIT 1
-		) sample ON true
-		LEFT JOIN LATERAL (
-			SELECT COALESCE(max(sequence), 0) AS sequence
-			FROM unified_route_stops
-			WHERE route_id = route.id AND status = 'completed'
-		) completed ON true
-		LEFT JOIN unified_route_legs leg
-		  ON leg.route_id = route.id AND leg.from_sequence >= completed.sequence
-		LEFT JOIN LATERAL (
-			SELECT geometry
-			FROM driver_route_reroutes
-			WHERE route_id = route.id AND to_sequence > completed.sequence
-			ORDER BY created_at DESC LIMIT 1
-		) reroute ON true
-		LEFT JOIN LATERAL (
-			SELECT geometry
-			FROM unified_route_legs
-			WHERE route_id = route.id AND from_sequence >= completed.sequence
-			ORDER BY from_sequence LIMIT 1
-		) planned_path ON true
-		WHERE order_record.id = $1 AND order_record.customer_ref = $2
-		GROUP BY route.id, route.status, sample.location, sample.observed_at,
-		         reroute.geometry, planned_path.geometry`,
-		orderID, customerRef,
-	).Scan(
-		&response.Status, &latitude, &longitude, &observedAt,
-		&etaMinutes, &geometry,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ShopperTrackingResponse{}, ErrNotFound
-	}
-	if err != nil {
-		return ShopperTrackingResponse{}, err
-	}
-	if latitude.Valid && longitude.Valid {
-		response.DriverLocation = &geoPoint{Latitude: latitude.Float64, Longitude: longitude.Float64}
-	}
-	if observedAt.Valid {
-		response.LastUpdatedAt = &observedAt.Time
-	}
-	if etaMinutes.Valid {
-		value := int(etaMinutes.Int64)
-		response.ETAMinutes = &value
-	}
-	if geometry.Valid {
-		if err := json.Unmarshal([]byte(geometry.String), &response.RouteCoordinates); err != nil {
-			return ShopperTrackingResponse{}, err
-		}
-	}
-	if response.RouteCoordinates == nil {
-		response.RouteCoordinates = []dispatch.LocationCoordinate{}
 	}
 	return response, nil
 }
@@ -2370,48 +1407,6 @@ func (p *PostgresRepository) DriverRoute(
 	return response, nil
 }
 
-func (p *PostgresRepository) DriverActiveRoute(
-	ctx context.Context, driverRef string,
-) (string, error) {
-	var routeID string
-	err := p.db.QueryRowContext(ctx, `
-		SELECT id::text
-		FROM unified_delivery_routes
-		WHERE driver_ref = $1 AND status IN ('routed', 'in_progress')
-		ORDER BY CASE WHEN status = 'in_progress' THEN 0 ELSE 1 END,
-		         created_at DESC, id
-		LIMIT 1`, driverRef).Scan(&routeID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNotFound
-	}
-	if err != nil {
-		return "", err
-	}
-	return routeID, nil
-}
-
-func (p *PostgresRepository) AssignUnifiedDriver(
-	ctx context.Context, routeID, driverRef, assignedBy string,
-) (string, error) {
-	var routeStatus string
-	err := p.db.QueryRowContext(ctx,
-		`SELECT assign_unified_driver($1, $2, $3)`, routeID, driverRef, assignedBy,
-	).Scan(&routeStatus)
-	if err == nil {
-		return routeStatus, nil
-	}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		switch pgErr.Code {
-		case "P0002":
-			return "", ErrNotFound
-		case "P0001", "23505":
-			return "", ErrConflict
-		}
-	}
-	return "", err
-}
-
 func (p *PostgresRepository) RecordDriverLocation(
 	ctx context.Context, routeID, driverRef string, request driverLocationRequest,
 ) (int64, error) {
@@ -2485,73 +1480,6 @@ func (p *PostgresRepository) RecordDriverStopEvent(
 		return driverStopEventResponse{}, err
 	}
 	return response, nil
-}
-
-func (p *PostgresRepository) ListDriverFraudAlerts(
-	ctx context.Context, status string, limit int,
-) ([]DriverFraudAlert, error) {
-	rows, err := p.db.QueryContext(ctx, `
-		SELECT id, route_id, driver_ref, alert_type, severity, status, evidence,
-		       detected_at, resolved_at, resolved_by
-		FROM driver_fraud_alerts
-		WHERE ($1 = '' OR status = $1)
-		ORDER BY detected_at DESC, id
-		LIMIT $2`, status, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	alerts := make([]DriverFraudAlert, 0)
-	for rows.Next() {
-		var alert DriverFraudAlert
-		var resolvedAt sql.NullTime
-		var resolvedBy sql.NullString
-		if err := rows.Scan(
-			&alert.ID, &alert.RouteID, &alert.DriverRef, &alert.AlertType,
-			&alert.Severity, &alert.Status, &alert.Evidence, &alert.DetectedAt,
-			&resolvedAt, &resolvedBy,
-		); err != nil {
-			return nil, err
-		}
-		if resolvedAt.Valid {
-			alert.ResolvedAt = &resolvedAt.Time
-		}
-		if resolvedBy.Valid {
-			alert.ResolvedBy = resolvedBy.String
-		}
-		alerts = append(alerts, alert)
-	}
-	return alerts, rows.Err()
-}
-
-func (p *PostgresRepository) ResolveDriverFraudAlert(
-	ctx context.Context, alertID, actor, status string,
-) error {
-	result, err := p.db.ExecContext(ctx, `
-		UPDATE driver_fraud_alerts
-		SET status = $2, resolved_at = now(), resolved_by = $3
-		WHERE id = $1 AND status = 'open'`, alertID, status, actor)
-	if err != nil {
-		return err
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 1 {
-		return nil
-	}
-	var exists bool
-	if err := p.db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM driver_fraud_alerts WHERE id = $1)`,
-		alertID,
-	).Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
-		return ErrNotFound
-	}
-	return ErrConflict
 }
 
 func (s *Server) databaseError(w http.ResponseWriter, err error) {

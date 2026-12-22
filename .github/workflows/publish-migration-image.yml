@@ -1,0 +1,56 @@
+name: Publish staging migration image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: publish-migration-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'eve32as/ShopStops-' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Configure AWS through GitHub OIDC
+        shell: bash
+        run: |
+          set -euo pipefail
+          token_url="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com"
+          oidc_token="$(curl --fail --silent --show-error -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "$token_url" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
+          credentials="$(aws sts assume-role-with-web-identity --region us-east-1 --role-arn arn:aws:iam::744135172317:role/shopstops-staging-image-publisher --role-session-name github-migration-${GITHUB_RUN_ID} --web-identity-token "$oidc_token" --duration-seconds 3600 --output json)"
+          echo "AWS_ACCESS_KEY_ID=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["Credentials"]["AccessKeyId"])' <<<"$credentials")" >> "$GITHUB_ENV"
+          echo "AWS_SECRET_ACCESS_KEY=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["Credentials"]["SecretAccessKey"])' <<<"$credentials")" >> "$GITHUB_ENV"
+          echo "AWS_SESSION_TOKEN=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["Credentials"]["SessionToken"])' <<<"$credentials")" >> "$GITHUB_ENV"
+          echo "AWS_REGION=us-east-1" >> "$GITHUB_ENV"
+
+      - name: Build and push immutable migration image
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          repository="744135172317.dkr.ecr.us-east-1.amazonaws.com/shopstops-migrate"
+          tag="release-${GITHUB_SHA}-$(date -u +%Y%m%d%H%M%S)"
+          aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin "${repository%%/*}"
+          docker build --pull --platform linux/amd64 --file docker/migrate/Dockerfile --tag "$repository:$tag" .
+          test "$(docker image inspect --format '{{.Config.User}}' "$repository:$tag")" = '10001:10001'
+          docker push "$repository:$tag"
+          digest="$(aws ecr describe-images --region us-east-1 --repository-name shopstops-migrate --image-ids imageTag="$tag" --query 'imageDetails[0].imageDigest' --output text)"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          image_uri="$repository@$digest"
+          echo "image_uri=$image_uri" >> "$GITHUB_OUTPUT"
+          printf 'MIGRATION_IMAGE_URI=%s\n' "$image_uri" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish immutable image result
+        shell: bash
+        run: |
+          echo 'Migration image: ${{ steps.build.outputs.image_uri }}'
