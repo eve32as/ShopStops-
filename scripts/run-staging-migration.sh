@@ -9,7 +9,8 @@ Usage:
   MIGRATION_IMAGE_URI=... bash scripts/run-staging-migration.sh apply --backup-reference TICKET --restore-test-reference RESTORE
 
 Runs a GitHub-published immutable shopstops-migrate executable as a one-shot private ECS Fargate task.
-Plan is read-only. Apply requires explicit evidence labels and exact database name shopstops.
+Plan reads the database without applying migrations, but registers an ECS task definition and runs a billable task.
+Apply requires explicit evidence labels and exact database name shopstops; labels do not verify backups or restores.
 EOF
 }
 
@@ -46,11 +47,21 @@ if [[ ! "$MIGRATION_IMAGE_URI" =~ @sha256:[0-9a-f]{64}$ ]]; then
 fi
 image_ref="$MIGRATION_IMAGE_URI"
 
+[[ "$AWS_REGION" == us-east-1 ]] || { echo 'Migration region must be us-east-1.' >&2; exit 2; }
+caller_account="$(AWS_PROFILE="$AWS_PROFILE" aws sts get-caller-identity --region "$AWS_REGION" --query Account --output text 2>/dev/null)" || {
+  echo 'Unable to verify the AWS caller account.' >&2; exit 1
+}
+[[ "$caller_account" == "$account_id" ]] || { echo 'AWS caller is not in the staging account.' >&2; exit 1; }
+
 repo_url="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -json ecr_repository_urls | python3 -c 'import json,sys; print(json.load(sys.stdin)["shopstops-migrate"])')"
 [[ "$MIGRATION_IMAGE_URI" == "${repo_url}"@sha256:* ]] || { echo 'Migration image must come from the approved shopstops-migrate ECR repository.' >&2; exit 2; }
 
 execution_role_arn="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -raw migration_execution_role_arn)"
 task_role_arn="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -raw migration_task_role_arn)"
+secret_arn="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -raw database_url_secret_arn)"
+log_group="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -raw migration_log_group_name)"
+[[ "$secret_arn" =~ [^[:space:]] ]] || { echo 'Database secret ARN output is empty.' >&2; exit 1; }
+[[ "$log_group" =~ [^[:space:]] ]] || { echo 'Migration log group output is empty.' >&2; exit 1; }
 security_group_id="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -raw migration_security_group_id)"
 private_subnet_ids="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -json private_subnet_ids)"
 repo_url="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -json ecr_repository_urls | python3 -c 'import json,sys; print(json.load(sys.stdin)["shopstops-migrate"])')"
@@ -70,7 +81,11 @@ print(json.dumps(args))
 PY
 )"
 
-cat >/tmp/shopstops-migration-task.json <<EOF
+umask 077
+task_dir="$(mktemp -d "${TMPDIR:-/tmp}/shopstops-migration.XXXXXXXX")"
+trap 'rm -rf -- "$task_dir"' EXIT
+task_file="$task_dir/task.json"
+cat >"$task_file" <<EOF
 {
   "family": "shopstops-staging-migration",
   "networkMode": "awsvpc",
@@ -94,7 +109,7 @@ cat >/tmp/shopstops-migration-task.json <<EOF
 }
 EOF
 
-revision="$(AWS_PROFILE="$AWS_PROFILE" aws ecs register-task-definition --region "$AWS_REGION" --cli-input-json file:///tmp/shopstops-migration-task.json --query 'taskDefinition.taskDefinitionArn' --output text)"
+revision="$(AWS_PROFILE="$AWS_PROFILE" aws ecs register-task-definition --region "$AWS_REGION" --cli-input-json "file://$task_file" --query 'taskDefinition.taskDefinitionArn' --output text)"
 subnets="$(python3 -c 'import json,sys; print(",".join(json.load(sys.stdin)))' <<<"$private_subnet_ids")"
 task_arn="$(AWS_PROFILE="$AWS_PROFILE" aws ecs run-task --region "$AWS_REGION" --cluster "$cluster_name" --launch-type FARGATE --platform-version 1.4.0 --task-definition "$revision" --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$security_group_id],assignPublicIp=DISABLED}" --count 1 --enable-execute-command=false --query 'tasks[0].taskArn' --output text)"
 [[ -n "$task_arn" && "$task_arn" != None ]] || { echo 'Migration task was not accepted.' >&2; exit 1; }

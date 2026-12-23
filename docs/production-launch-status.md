@@ -1,5 +1,63 @@
 # Production launch status — 2026-11-15
 
+## Current update — 2026-12-23
+
+- The operator selected AWS account `744135172317` for production and reports
+  owning `shopsstops.com`. This supersedes the earlier account and domain
+  selection recorded below; ownership and production DNS still need verification.
+- The operator subsequently set a $659/month planning target for production and
+  staging combined. This is not an enforced cap or approval to provision.
+- The `Eva` AWS profile authenticated to that account. A read-only inventory in
+  `us-east-1` found an existing staging migration cluster, a private staging
+  PostgreSQL instance, five image repositories, a public
+  `staging.shopsstops.com` hosted zone, and an issued certificate for that staging
+  hostname. The inventory did not establish production DNS, certificate coverage,
+  deployment readiness, or that staging resources are suitable for production.
+- Public DNS returned `domaincontrol.com` nameservers and IPv4 records for
+  `shopsstops.com`, and AWS nameservers for `staging.shopsstops.com`. This does
+  not verify domain ownership, application routing, or the absence of DNS hosted
+  outside the inspected AWS account. Avoid changing existing records until the
+  DNS owner reviews the production plan.
+- A later read-only staging check found no ECS services in the existing
+  `shopstops-staging-migration` cluster, no ELBv2 load balancers in `us-east-1`,
+  and zero images in each of the five existing ShopStops ECR repositories.
+  Listing `datasets/new-york/` in the staging routing bucket returned no version
+  prefixes; this alone does not establish whether other keys or releases exist.
+  These observations are not proof that the database is empty or that migrations
+  have or have not run. The cluster is a migration cluster, not evidence that a
+  staging application service exists.
+- The staging migration-image workflow references the IAM role
+  `shopstops-staging-image-publisher`, but a read-only IAM lookup found no such
+  role in the selected account. The proposed staging-images IAM policy grants
+  image upload actions but does not grant `ecr:DescribeImages`, which the
+  workflow calls after pushing. Do not apply that Terraform root as a shortcut:
+  its resources and state must first be reconciled with existing staging resources.
+  The migration runner also had two missing Terraform output assignments; local
+  fixes and mocked tests now cover those outputs, account and region checks, and
+  private temporary-file cleanup. A real plan still registers an ECS task
+  definition and runs a potentially billable task, and the runner requires further
+  security and operational review before any real task is run.
+- A separate migration-image-only publisher root is now implemented locally at
+  [infra/aws/migration-publisher](../infra/aws/migration-publisher/README.md).
+  Its role name matches the updated workflow and its policy includes the required
+  describe permission. Three mocked Terraform tests passed. A real AWS plan
+  using a separate publisher state key now shows only two IAM additions and no
+  updates or deletions. The operator approved that saved plan, which created
+  the role and policy successfully; live IAM read-back and a no-change Terraform
+  plan verified the result. The workflow update remains local, and live GitHub
+  OIDC authentication and image publication have not been tested.
+- Main-branch CI passed at commit `8b248138fe4d8f88f121c1dd955a2aee0ff3323e`,
+  including disposable PostGIS integration, browser acceptance, Terraform
+  validation and image builds. This is not a production deployment or end-to-end
+  verification.
+- Production requires a separately reviewed account/resource and state plan,
+  DNS and TLS for the approved hostname, identity and ownership checks, a database
+  migration and restore rehearsal, Stripe test-mode verification, and the other
+  release evidence below. Checkout, payment, driver and dispatch remain blocked
+  by the gateway. No production infrastructure has been provisioned by this update.
+
+## Historical assessment — 2026-11-15
+
 ## Requested launch
 
 - Full customer launch (not a restricted pilot).

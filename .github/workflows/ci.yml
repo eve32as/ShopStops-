@@ -61,6 +61,7 @@ jobs:
           bash tests/osrm-runtime/test-osrm-runtime.sh
           bash tests/production-readiness/test-production-readiness.sh
           bash tests/sql-integration/test-sql-integration.sh
+          bash tests/staging-migration/test-staging-migration.sh
           bash tests/live-services/test-live-services.sh
 
   frontend-acceptance:
@@ -101,7 +102,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [infra/aws/staging-images, infra/aws/osrm-runtime, infra/aws/service-runtime]
+        module: [infra/aws/staging-images, infra/aws/osrm-runtime, infra/aws/service-runtime, infra/aws/migration-publisher]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:

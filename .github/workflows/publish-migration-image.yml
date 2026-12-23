@@ -27,7 +27,7 @@ jobs:
           set -euo pipefail
           token_url="${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com"
           oidc_token="$(curl --fail --silent --show-error -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "$token_url" | python3 -c 'import json,sys; print(json.load(sys.stdin)["value"])')"
-          credentials="$(aws sts assume-role-with-web-identity --region us-east-1 --role-arn arn:aws:iam::744135172317:role/shopstops-staging-image-publisher --role-session-name github-migration-${GITHUB_RUN_ID} --web-identity-token "$oidc_token" --duration-seconds 3600 --output json)"
+          credentials="$(aws sts assume-role-with-web-identity --region us-east-1 --role-arn arn:aws:iam::744135172317:role/shopstops-staging-migration-publisher --role-session-name github-migration-${GITHUB_RUN_ID} --web-identity-token "$oidc_token" --duration-seconds 3600 --output json)"
           echo "AWS_ACCESS_KEY_ID=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["Credentials"]["AccessKeyId"])' <<<"$credentials")" >> "$GITHUB_ENV"
           echo "AWS_SECRET_ACCESS_KEY=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["Credentials"]["SecretAccessKey"])' <<<"$credentials")" >> "$GITHUB_ENV"
           echo "AWS_SESSION_TOKEN=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["Credentials"]["SessionToken"])' <<<"$credentials")" >> "$GITHUB_ENV"
