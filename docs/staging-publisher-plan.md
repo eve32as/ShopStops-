@@ -145,3 +145,24 @@ not authorized by these local tests.
 If the ECS waiter times out or the operator interrupts the script, the task may
 continue running. Check its actual state and logs before any retry; the runner
 does not automatically stop it or prove whether a database operation committed.
+
+## Connection preflight — 2026-12-23
+
+The operator-selected AWS profile was used to compare the staging database URL
+secret with RDS metadata privately in memory; no secret value or credential was
+printed or stored. The secret's host, port and database name matched the staging
+RDS instance and `shopstops`, and its URL requested `sslmode=verify-full` without
+an explicit `sslrootcert`. The configured username matched the RDS **master
+username**, not a separately verified least-privilege migration login. Matching
+metadata does not establish server connectivity, PostgreSQL permissions, or that
+the secret is suitable for migration or the application.
+
+RDS reports CA identifier `rds-ca-rsa2048-g1`. The verified published image's
+first layer contained a system CA bundle, but the selected `us-east-1` RDS root
+certificate from AWS's regional trust bundle was not present in it. The image
+manifest and inspected layer digests were verified; later layers were not fully
+inspected, and no TLS connection was made. Consequently the image's effective
+RDS trust remains **unverified** and is likely incompatible unless an approved
+RDS CA is supplied by a reviewed method. Do not weaken TLS verification. The
+master-credential issue, effective trust, role grants and backup/restore rehearsal
+require review before starting a staging task or applying migrations.
