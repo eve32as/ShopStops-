@@ -6,7 +6,8 @@ networking, secrets, database resources, or application services.
 
 The role is `shopstops-staging-migration-publisher`. Trust requires the existing
 GitHub OIDC provider, the exact `sts.amazonaws.com` audience and
-`repo:eve32as/ShopStops-:ref:refs/heads/main` subject. Permissions allow ECR login
+`repo:eve32as@221094284/ShopStops-@1425234537:ref:refs/heads/main` subject,
+matching the repository's immutable OIDC settings. Permissions allow ECR login
 and upload/describe operations only for the existing `shopstops-migrate`
 repository. It cannot run migrations or deploy services under this policy.
 Effective permissions also depend on other IAM policies and account controls.

@@ -26,7 +26,7 @@ resource "aws_iam_role" "publisher" {
       Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = { StringEquals = {
         "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
-        "token.actions.githubusercontent.com:sub" = "repo:eve32as/ShopStops-:ref:refs/heads/main"
+        "token.actions.githubusercontent.com:sub" = "repo:eve32as@221094284/ShopStops-@1425234537:ref:refs/heads/main"
       } }
     }]
   })

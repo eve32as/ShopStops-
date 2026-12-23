@@ -46,6 +46,23 @@
   the role and policy successfully; live IAM read-back and a no-change Terraform
   plan verified the result. The workflow update remains local, and live GitHub
   OIDC authentication and image publication have not been tested.
+- After PR #10 merged and all nine main-branch CI jobs passed, the approved
+  staging migration-image publication run `51306420459` failed during the OIDC
+  exchange, before build or push. GitHub's repository settings use immutable
+  owner/repository IDs in the subject, unlike the initially applied name-only
+  trust. A local exact-match correction passed three mocked tests; a saved AWS
+  plan shows one in-place trust-policy update and no additions or deletions.
+  The operator approved the correction, which updated one role in place without
+  changing ECR permissions or branch scope. Retry attempt 2 published the staging
+  migration image; its digest and source are recorded in the
+  [publisher report](staging-publisher-plan.md#published-staging-artifact--not-executed).
+  ECR vulnerability scanning failed with an unsupported operating system/package
+  manager error; absent findings are not a clean scan. The image has not been run,
+  and compatible scanning and release review remain required.
+- A compatible binary-mode `govulncheck v1.11.0` scan subsequently flagged seven
+  known-vulnerability matches in that image's Go standard library and `x/text`.
+  The [scan report](staging-migration-image-scan.md) records the artifact and
+  limitations. Remediation and a rebuilt/rescanned image are required before use.
 - Main-branch CI passed at commit `8b248138fe4d8f88f121c1dd955a2aee0ff3323e`,
   including disposable PostGIS integration, browser acceptance, Terraform
   validation and image builds. This is not a production deployment or end-to-end
