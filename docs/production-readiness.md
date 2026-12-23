@@ -37,13 +37,16 @@ legacy [AWS scaffold](../infra/aws/README.md) must not be applied as production.
    Desired defaults are API/gateway/admin 2 each, OSRM 1. Migrations remain an
    external pre-start gate; Stripe credentials are intentionally not wired.
 
-All builds use the **repository root** context. API and gateway use official
-`golang:1.26.11-bookworm`, a supported newer compiler satisfying
+All builds use the **repository root** context. API, gateway and migration use official
+`golang:1.26.12-bookworm`, pinned to the reviewed official image index digest in
+all three Go Dockerfiles, a supported newer compiler satisfying
 [go.mod](../go.mod)'s Go 1.25.0 minimum; CI uses the same compiler. Official
 [Go image metadata](https://github.com/docker-library/golang/blob/master/versions.json)
 was inspected for this version/bookworm variant. Admin uses Node 22.16.0
 (compatible with Vite's Node 22.12+ requirement) and nginx 1.28.0 Alpine.
-These base tags are **not immutable pins**. No digest has been invented.
+The Go builder digest was resolved from the official Docker Hub tag metadata
+and verified against the registry manifest on 2026-12-23. Node and nginx base
+tags are **not immutable pins**. No digest has been invented.
 Before an approved build, review current security-supported patches, resolve
 and pin real platform/index digests for Go, Node and nginx, and review the
 PostGIS CI service digest. Align compiler/Node upgrades in CI and Dockerfiles.
@@ -75,13 +78,14 @@ only `contents: read`. Checkout does not persist credentials. Actions are
 full commit SHAs verified against official repositories with `git ls-remote`:
 checkout v4.2.2, setup-go v5.5.0, setup-node v4.4.0, setup-terraform v3.1.2.
 Review action upgrades and workflow changes; branch protection must require
-tests, SQL and all three Terraform matrix results. CI consumes runner/network minutes
+tests, SQL and all four Terraform matrix results. CI consumes runner/network minutes
 and downloads dependencies but never accesses an AWS account or remote state.
 
 CI runs Go tests, admin clean install/lint/build, Bash syntax and all offline
 suites. Terraform fmt/init/validate checks **only the isolated staging-images,
-osrm-runtime and service-runtime roots**, with `-backend=false` and reviewed provider lockfiles.
-Service-runtime also runs mock-provider Terraform tests, never live AWS plans.
+osrm-runtime, service-runtime and migration-publisher roots**, with `-backend=false`
+and reviewed provider lockfiles. Service-runtime and migration-publisher also run
+mock-provider Terraform tests, never live AWS plans.
 No plan/apply runs; legacy scaffold validation is not approval and is excluded.
 Provider validation is not an infrastructure integration test.
 
@@ -98,9 +102,14 @@ Change the runner deliberately when migrations or transaction requirements
 change. This is fresh-schema CI, **not** a production migration ledger or an
 upgrade/rollback/concurrency rehearsal. Do not run it against deployed data.
 
-Only after every test job passes does a separate job build API/admin/OSRM with
+Only after its declared prerequisite jobs pass does a separate job build
+API/gateway/admin/OSRM/migration images with
 the runner's Docker CLI, check non-root identities and nginx syntax, and smoke-test
-admin health/SPA/assets/security headers with a read-only root and no capabilities. Images stay
+admin health/SPA/assets/security headers with a read-only root and no capabilities.
+The job also runs pinned `govulncheck v1.11.0` binary scans against the API,
+gateway and migration executables extracted from unstarted containers. These
+known-vulnerability checks do not execute migration binaries, assess all image
+contents, or replace provenance and production review. Images stay
 on the ephemeral runner: no registry login, push, dataset upload, deployment,
 OIDC exchange, or artifact promotion. These are single runner-platform builds,
 not a multi-architecture release or runtime/e2e proof. No local image build is

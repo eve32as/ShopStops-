@@ -713,7 +713,7 @@ func (p *PostgresRepository) CheckoutForPayment(
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO stripe_payment_intent_attempts (checkout_id, idempotency_key)
-			VALUES ($1, 'shopstops-checkout-' || $1::text)
+			VALUES ($1, 'shopstops-checkout-' || $1::uuid::text)
 			ON CONFLICT (checkout_id) DO NOTHING`, checkoutID); err != nil {
 			return CheckoutPayment{}, err
 		}

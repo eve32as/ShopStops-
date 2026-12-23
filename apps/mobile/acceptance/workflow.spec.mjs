@@ -474,6 +474,7 @@ test('merchant billing refresh and native setup refresh readiness but subscripti
   await button(page, 'Save payment method').click()
   await expect(button(page, 'Save payment method')).toBeDisabled()
   await expect(button(page, 'Refresh billing status')).toBeDisabled()
+  await expect(page.getByRole('dialog', { name: 'Simulated native payment sheet', exact: true })).toBeVisible()
   expect(await page.evaluate(() => window.mobileAcceptance.stripe.stats())).toEqual({ initializations: [{ merchantDisplayName: 'ShopStops Merchant', setupIntentClientSecret: 'seti_fixture_secret_synthetic' }], presentations: 1 })
   ready = true
   await button(page, 'Simulate sheet success').click()

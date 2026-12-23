@@ -1,8 +1,18 @@
 // Synthetic OpenAPI-shaped responses only. No gateway, identity provider or Stripe.
 export const gateway = 'https://acceptance.shopstops.example/v1'
 export const syntheticToken = 'synthetic-acceptance-admin-not-a-credential'
+export const replacementGateway = 'https://replacement.shopstops.example/v1'
+export const replacementToken = 'synthetic-replacement-not-a-credential'
 export const orderId = '11111111-1111-4111-8111-111111111111'
 export const createdAt = '2026-11-17T12:00:00Z'
+
+export const overview = {
+  kind: 'admin_overview', generatedAt: createdAt,
+  checkouts: { placed: 3, completed: 2 },
+  refunds: { pending: 1, succeeded: 2, failed: 0, canceled: 1 },
+  manualCosts: { recordCount: 4, totalCents: '501' },
+  shopperTasks: { assigned: 2, verifiedCompleted: 3, pendingReviewEarnings: 2 },
+}
 
 export function taskPage(tasks) {
   return { tasks, limit: 50, offset: 0 }

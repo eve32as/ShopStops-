@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
-          go-version: '1.26.11' # Same supported builder, >= go.mod 1.25.0
+          go-version: '1.26.12' # Same supported builder, >= go.mod 1.25.0
           cache: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -61,6 +61,7 @@ jobs:
           bash tests/osrm-runtime/test-osrm-runtime.sh
           bash tests/production-readiness/test-production-readiness.sh
           bash tests/sql-integration/test-sql-integration.sh
+          bash tests/staging-migration/test-staging-migration.sh
           bash tests/live-services/test-live-services.sh
 
   frontend-acceptance:
@@ -101,7 +102,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [infra/aws/staging-images, infra/aws/osrm-runtime, infra/aws/service-runtime]
+        module: [infra/aws/staging-images, infra/aws/osrm-runtime, infra/aws/service-runtime, infra/aws/migration-publisher]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -149,7 +150,7 @@ jobs:
       - run: bash scripts/test-sql-integration.sh
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: false
       - name: Finance, priority, shopper and extra pickup PostgreSQL integration (disposable database only)
         env:
@@ -182,7 +183,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: false
       - name: Isolated migration ledger, rollback, drift and session lock integration
         env:
@@ -197,19 +198,44 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Build all four images locally; never push
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Build all five images locally; never push
         run: |
           docker build --pull --file docker/api/Dockerfile --tag shopstops-api:ci .
           docker build --pull --file docker/gateway/Dockerfile --tag shopstops-gateway:ci .
           docker build --pull --file docker/admin/Dockerfile --tag shopstops-admin:ci .
           docker build --pull --file docker/osrm-runtime/Dockerfile --tag shopstops-osrm:ci .
+          docker build --pull --file docker/migrate/Dockerfile --tag shopstops-migrate:ci .
       - name: Check non-root identities and nginx configuration
         run: |
           test "$(docker image inspect --format '{{.Config.User}}' shopstops-api:ci)" = '10001:10001'
           test "$(docker image inspect --format '{{.Config.User}}' shopstops-gateway:ci)" = '10001:10001'
           test "$(docker image inspect --format '{{.Config.User}}' shopstops-admin:ci)" = '101:101'
           test "$(docker image inspect --format '{{.Config.User}}' shopstops-osrm:ci)" = '10001:10001'
+          test "$(docker image inspect --format '{{.Config.User}}' shopstops-migrate:ci)" = '10001:10001'
           docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,size=16m shopstops-admin:ci -t
+      - name: Scan Go binaries extracted from built images without executing them
+        run: |
+          set -euo pipefail
+          scan_dir="$(mktemp -d)"
+          container_id=''
+          cleanup() {
+            if [[ -n "$container_id" ]]; then docker rm "$container_id" >/dev/null; fi
+            rm -rf -- "$scan_dir"
+          }
+          trap cleanup EXIT
+          GOBIN="$scan_dir" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$scan_dir/govulncheck" -version
+          for service in api gateway migrate; do
+            container_id="$(docker create "shopstops-${service}:ci")"
+            docker cp "${container_id}:/shopstops-${service}" "$scan_dir/shopstops-${service}"
+            docker rm "$container_id" >/dev/null
+            container_id=''
+            "$scan_dir/govulncheck" -mode=binary "$scan_dir/shopstops-${service}"
+          done
       - name: Admin read-only runtime HTTP smoke test
         run: |
           container_id="$(docker run -d --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,size=16m -p 127.0.0.1:18080:8080 shopstops-admin:ci)"

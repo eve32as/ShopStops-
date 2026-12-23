@@ -10,15 +10,18 @@ export const test = base.extend({
     await context.route('**/*', async route => {
       const request = route.request()
       const url = new URL(request.url())
-      if (url.origin === new URL(gateway).origin) {
+      const target = `${url.origin}${url.pathname}`
+      const fixture = handlers.get(`${request.method()} ${target}`)
+      if (fixture || (request.method() === 'OPTIONS' && (
+        url.origin === new URL(gateway).origin || handlers.has(`GET ${target}`) || handlers.has(`POST ${target}`)
+      ))) {
         const headers = { 'access-control-allow-origin': baseURL, 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' }
         if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
-        const key = `${request.method()} ${url.pathname}`
-        const handler = handlers.get(key)
-        if (handler) {
+        if (fixture) {
+          const { handler, token: syntheticToken } = fixture
           expect(request.headers().authorization).toBe(`Bearer ${syntheticToken}`)
           const call = {
-            method: request.method(), path: url.pathname, query: url.search,
+            method: request.method(), origin: url.origin, path: url.pathname, query: url.search,
             body: request.postDataJSON(), key: request.headers()['idempotency-key'],
           }
           calls.push(call)
@@ -33,15 +36,24 @@ export const test = base.extend({
       unexpected.push(`${request.method()} ${url.origin}${url.pathname}`)
       return route.abort('blockedbyclient')
     })
-    await provideFixture({ calls, on: (method, path, handler) => handlers.set(`${method} /v1${path}`, handler) })
+    await provideFixture({
+      calls,
+      get operationCalls() { return calls.filter(call => call.path !== '/v1/admin/overview') },
+      on: (method, path, handler, { origin = new URL(gateway).origin, token = syntheticToken } = {}) =>
+        handlers.set(`${method} ${origin}/v1${path}`, { handler, token }),
+    })
     expect(unexpected, 'All non-static requests must be explicitly simulated').toEqual([])
   },
 })
 
-export async function connect(page) {
+export async function connect(page, api) {
   await page.getByText(/^Operator connection · Setup required$/).click()
   await page.getByRole('textbox', { name: 'Operator connection · public gateway URL' }).fill(gateway)
-  await page.getByLabel('Admin session token', { exact: true }).fill(syntheticToken)
+  await Promise.all([
+    page.waitForResponse(response => response.url() === `${gateway}/admin/overview` && response.request().method() === 'GET'),
+    page.getByLabel('Admin session token', { exact: true }).fill(syntheticToken),
+  ])
+  await expect.poll(() => api.calls.filter(call => call.path === '/v1/admin/overview').length).toBe(1)
 }
 
 export function navigation(page) {
