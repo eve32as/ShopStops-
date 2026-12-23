@@ -35,24 +35,24 @@ func TestPriorityPostgresIntegration(t *testing.T) {
 	var storeID, orderID string
 	err = db.QueryRowContext(ctx, `WITH zone AS (
 	    INSERT INTO delivery_zones(name,boundary) VALUES ('priority Go fixture zone',
-	    ST_Multi(ST_MakeEnvelope(-77.05,38.85,-76.95,38.95,4326))) RETURNING id
+	    ST_Multi(ST_MakeEnvelope(-76.05,38.85,-75.95,38.95,4326))) RETURNING id
 	), merchant AS (
 	    INSERT INTO merchants(name,merchant_type,stripe_account_id)
 	    VALUES ('priority Go fixture merchant','restaurant','acct_priority_go_fixture') RETURNING id
 	), store AS (
 	    INSERT INTO store_locations(name,address,location,merchant_id)
-	    SELECT 'priority Go fixture store','fixture',ST_SetSRID(ST_MakePoint(-76.99,38.91),4326)::geography,id
+	    SELECT 'priority Go fixture store','fixture',ST_SetSRID(ST_MakePoint(-75.99,38.91),4326)::geography,id
 	    FROM merchant RETURNING id
 	), customer_order AS (
 	    INSERT INTO orders(customer_ref,store_location_id,delivery_zone_id,dropoff_location,
 	        delivery_window_start,delivery_window_end,volume_liters,state,item_subtotal_cents)
-	    SELECT 'priority-go-customer',store.id,zone.id,ST_SetSRID(ST_MakePoint(-76.98,38.91),4326)::geography,
+	    SELECT 'priority-go-customer',store.id,zone.id,ST_SetSRID(ST_MakePoint(-75.98,38.91),4326)::geography,
 	        $1,$2,1,'placed',1200 FROM store CROSS JOIN zone RETURNING id,store_location_id
 	) SELECT store_location_id,id FROM customer_order`, start, end).Scan(&storeID, &orderID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := checkoutRequest{PriorityService: true, AnchorStoreLocationID: storeID, OrderIDs: []string{orderID}, Dropoff: geoPoint{Latitude: 38.91, Longitude: -76.98}, DeliveryWindowStart: start, DeliveryWindowEnd: end}
+	request := checkoutRequest{PriorityService: true, AnchorStoreLocationID: storeID, OrderIDs: []string{orderID}, Dropoff: geoPoint{Latitude: 38.91, Longitude: -75.98}, DeliveryWindowStart: start, DeliveryWindowEnd: end}
 	p := NewPostgresRepository(db, 311, 89)
 	if _, err := p.CreateCheckout(ctx, request, "priority-go-customer", "priority-go-disabled"); !errors.Is(err, ErrPriorityUnavailable) {
 		t.Fatalf("disabled: %v", err)
