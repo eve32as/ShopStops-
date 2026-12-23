@@ -76,3 +76,26 @@ be published and its actual binary rescanned before use. The original published
 digest at the top of this report remains blocked; no candidate result clears it.
 This Go-specific gate does not scan the admin or OSRM image contents; those
 images and their operating-system or non-Go dependencies need separate assessment.
+
+## Published patched staging artifact — 2026-12-23
+
+PR #12 merged as `68d0bb0d75e309813c25307c80f1eb41431354a2`; its
+[main CI run](https://github.com/eve32as/ShopStops-/actions/runs/51315306001)
+passed all nine jobs. The operator approved staging publication; the
+[publisher run](https://github.com/eve32as/ShopStops-/actions/runs/51316374499)
+succeeded from that merge commit. ECR read-back identified:
+
+`744135172317.dkr.ecr.us-east-1.amazonaws.com/shopstops-migrate@sha256:8d65d5af94a8facc44a6771f5e08510166151f89ca8b3584e2f1fdc24e81b76c`
+
+The associated tag is `release-68d0bb0d75e309813c25307c80f1eb41431354a2-20261223110428`.
+The exact ECR manifest and layer digests were verified; the migration ELF was
+extracted without execution and scanned with `govulncheck v1.11.0`, whose
+database reported updated 2026-12-16 21:59:06 UTC. The binary scan reported
+**no vulnerabilities found**. This is a time-bound Go binary result, not a
+complete image, CA-bundle, supply-chain, database, or runtime assessment.
+
+ECR's own scan again returned `FAILED`, `UnsupportedImageError` for OS/package
+manager; it is not a clean ECR scan. The previous `2180acd...` digest remains
+blocked. No image was executed, no ECS migration task started, and no database
+migration or application deployment ran. Provenance, backup/restore and other
+release gates remain required before any proposed staging execution.
