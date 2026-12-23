@@ -16,7 +16,7 @@ run "exact_trust_and_repository" {
       jsondecode(aws_iam_role.publisher.assume_role_policy).Statement[0].Action == "sts:AssumeRoleWithWebIdentity" &&
       jsondecode(aws_iam_role.publisher.assume_role_policy).Statement[0].Principal.Federated == local.provider_arn &&
       jsondecode(aws_iam_role.publisher.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com" &&
-      jsondecode(aws_iam_role.publisher.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:eve32as/ShopStops-:ref:refs/heads/main"
+      jsondecode(aws_iam_role.publisher.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:eve32as@221094284/ShopStops-@1425234537:ref:refs/heads/main"
     )
     error_message = "Trust must require the exact provider, STS audience, repository and main branch."
   }

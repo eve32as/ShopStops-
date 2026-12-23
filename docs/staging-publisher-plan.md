@@ -25,7 +25,9 @@ must be strictly scoped and independently reviewed.
 Consider a **separate migration-image-only role**, named distinctly from the
 broader publisher. Its trust policy should allow only the existing GitHub OIDC
 provider with `aud` exactly `sts.amazonaws.com` and `sub` exactly
-`repo:eve32as/ShopStops-:ref:refs/heads/main`. Security review must cover
+`repo:eve32as@221094284/ShopStops-@1425234537:ref:refs/heads/main`.
+This repository uses immutable OIDC subjects with owner and repository IDs.
+Security review must cover
 repository branch protection and who can modify or dispatch the workflow:
 main-branch trust does not establish that the source is safe.
 
@@ -80,7 +82,39 @@ one-hour maximum session, no attached managed policies, and only the intended
 inline ECR login and migration-repository upload/describe policy. A subsequent
 Terraform plan reported no changes.
 
-Live GitHub OIDC exchange and publishing have not been tested. The matching
-workflow change remains local until reviewed and published through Git. This
-apply did not publish an image, run an ECS task, migrate a database, or deploy
-the application. Re-plan if source or AWS prerequisites change.
+After PR #10 merged, all nine post-merge CI jobs passed. The operator approved
+a staging migration-image publication. Run `51306420459` failed at
+`AssumeRoleWithWebIdentity` with access denied; image build and push were skipped.
+Repository OIDC configuration reports `use_immutable_subject=true`, with prefix
+`repo:eve32as@221094284/ShopStops-@1425234537`, but the applied trust used the
+older name-only subject. A correction and exact-match test now use the immutable
+main-branch subject above. The operator approved the saved correction plan:
+**zero added, one role updated, zero destroyed**. The update changed only the
+exact subject, not ECR permissions, audience, issuer or branch scope; no wildcard
+or legacy-subject acceptance was added. Live IAM read-back and a subsequent
+no-change Terraform plan verified the result. The source correction remains
+local and must be submitted through Git to prevent configuration regression.
+
+## Published staging artifact — not executed
+
+Attempt 2 of [run 51306420459](https://github.com/eve32as/ShopStops-/actions/runs/51306420459)
+succeeded, including GitHub OIDC authentication and ECR build/push. Source was
+commit `f2b0aff085763e455000be230762b0d5306ceec7`. ECR read-back confirmed tag
+`release-f2b0aff085763e455000be230762b0d5306ceec7-20261223102149`
+and the immutable migration image reference:
+
+`744135172317.dkr.ecr.us-east-1.amazonaws.com/shopstops-migrate@sha256:2180acd83a45d5b2037307d6151d1c96eb0c7915302423a7a0b6c98f60c335ec`
+
+ECR scan findings returned `FAILED` with `UnsupportedImageError` for the operating
+system/package manager. This scratch-based image therefore has **no clean ECR
+vulnerability assessment**; do not treat absent finding counts as zero findings.
+Obtain compatible binary/dependency scanning, provenance and release review
+before use. The builder still uses a mutable tag. Publication does not establish
+database compatibility, backup/restore evidence, or production approval.
+No ECS migration task, database migration, or application deployment ran.
+
+A subsequent compatible binary-mode scan using `govulncheck v1.11.0` flagged
+seven known-vulnerability matches in the published ELF's Go standard library
+and `golang.org/x/text` dependency. See the [binary scan report](staging-migration-image-scan.md)
+for the artifact, database timestamp, fixed-version guidance and limitations.
+The artifact remains unapproved for execution; it was extracted but not run.
