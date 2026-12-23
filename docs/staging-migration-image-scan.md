@@ -44,3 +44,35 @@ staging image, and rescan its actual executable. Retain the old digest as an
 identified unapproved artifact; do not silently replace it or declare it safe
 because its ECR scan could not run. Binary scanning does not assess CA-bundle
 freshness, migration SQL, IAM, secrets, backup/restore or runtime configuration.
+
+## Remediation candidates — not published replacements
+
+The follow-up source change upgrades all three Go image builders and CI to
+`go1.26.12`, and pins the official `golang:1.26.12-bookworm` image index to
+`sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0`.
+The digest was resolved from official Docker Hub tag metadata and independently
+checked against the registry manifest, including Linux/amd64 support, on
+2026-12-23. This is not a comprehensive vulnerability assessment of that builder.
+
+`golang.org/x/text` was upgraded to `v0.41.0`; its module requirements also
+upgraded indirect `golang.org/x/sync` to `v0.22.0`. Expanding binary checks to the
+gateway additionally flagged GO-2026-6813, GO-2026-6812, GO-2026-6811 and
+GO-2026-6810 in `github.com/go-jose/go-jose/v4 v4.1.4`. The established library
+was upgraded to `v4.1.6` without changing application verification policy or
+cryptographic algorithms.
+
+All repository Go tests, vet and module verification passed locally using the
+exact `go1.26.12` compiler. Static Linux/amd64 API, gateway and migration candidate
+executables were built from the changed source with the Dockerfiles' Go build
+flags. `govulncheck v1.11.0` in binary mode reported **no vulnerabilities found**
+for each candidate using the same database timestamp above. These local
+candidates were not executed and are not the previously published artifact.
+
+CI now builds all five images and scans the actual API, gateway and migration
+executables copied from unstarted containers, failing if the pinned scanner
+reports findings or cannot complete. Image-build and extracted-image scan results
+must be verified in hosted CI. An approved new immutable image must subsequently
+be published and its actual binary rescanned before use. The original published
+digest at the top of this report remains blocked; no candidate result clears it.
+This Go-specific gate does not scan the admin or OSRM image contents; those
+images and their operating-system or non-Go dependencies need separate assessment.
