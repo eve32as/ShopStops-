@@ -2,6 +2,18 @@ import { test, expect, connect, navigation } from './harness.mjs'
 import { assignedTask, completedTask, costReport, createdAt, manualCost, orderId, scenario, taskPage } from './fixtures.mjs'
 
 test.describe('simulated API frontend acceptance', () => {
+  const overview = {
+    kind: 'admin_overview', generatedAt: createdAt,
+    checkouts: { placed: 3, completed: 2 },
+    refunds: { pending: 1, succeeded: 2, failed: 0, canceled: 1 },
+    manualCosts: { recordCount: 4, totalCents: '501' },
+    shopperTasks: { assigned: 2, verifiedCompleted: 3, pendingReviewEarnings: 2 },
+  }
+
+  test.beforeEach(({ api }) => {
+    api.on('GET', '/admin/overview', ({ reply }) => reply(overview))
+  })
+
   test('direct hashes, history, active navigation and workspace drafts agree', async ({ page, api }) => {
     await page.goto('/#finance-planning')
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Plan the economics')
@@ -22,21 +34,21 @@ test.describe('simulated API frontend acceptance', () => {
   test('finance rejects invalid input, then displays API-owned estimates with honest boundaries', async ({ page, api }) => {
     api.on('POST', '/admin/finance/scenarios', ({ reply }) => reply(scenario))
     await page.goto('/#finance-planning')
-    await connect(page)
+    await connect(page, api)
     const volume = page.getByLabel('Monthly checkouts (one checkout per drop)', { exact: true })
     await volume.fill('1e3')
     await page.getByRole('button', { name: 'Calculate estimate', exact: true }).click()
     await expect(page.getByRole('alert')).toContainText('Monthly checkouts')
-    expect(api.calls).toHaveLength(0)
+    expect(api.operationCalls).toHaveLength(0)
     await volume.fill('1000')
     await page.getByRole('button', { name: 'Calculate estimate', exact: true }).click()
     await expect(page.getByRole('status')).toContainText('Estimated monthly result — not verified revenue')
     await expect(page.getByRole('heading', { name: '$8000.00', exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: '$2400.00', exact: true })).toBeVisible()
     await expect(page.getByRole('heading', { name: '200', exact: true })).toBeVisible()
-    expect(api.calls).toHaveLength(1)
-    expect(api.calls[0].body).toMatchObject({ checkouts: 1000, deliveryFeeCents: 600, serviceFeeCents: 200, dropsPerBundle: 1, pickupRadiusMilliMiles: 500 })
-    expect(Object.values(api.calls[0].body).every(Number.isSafeInteger)).toBe(true)
+    expect(api.operationCalls).toHaveLength(1)
+    expect(api.operationCalls[0].body).toMatchObject({ checkouts: 1000, deliveryFeeCents: 600, serviceFeeCents: 200, dropsPerBundle: 1, pickupRadiusMilliMiles: 500 })
+    expect(Object.values(api.operationCalls[0].body).every(Number.isSafeInteger)).toBe(true)
     // Deliberately distinctive API values prove the browser does not replace
     // the server result with its own pricing arithmetic.
     api.on('POST', '/admin/finance/scenarios', ({ reply }) => reply({ ...scenario, platformRevenueForecastCents: 12345, netOperatingCents: -123, breakEvenCheckouts: null, netMarginBasisPoints: null }))
@@ -52,13 +64,13 @@ test.describe('simulated API frontend acceptance', () => {
     test(`simulated ${status} role/session rejection is safe and not retried`, async ({ page, api }) => {
       api.on('GET', '/admin/shopper/tasks', ({ reply }) => reply({ error: '<script>UPSTREAM_PRIVATE_DETAIL</script>' }, status))
       await page.goto('/#shopper-orders')
-      await connect(page)
+      await connect(page, api)
       await page.getByRole('button', { name: '3. Review records', exact: true }).click()
       await page.getByRole('button', { name: 'Refresh tasks', exact: true }).click()
       await expect(page.getByRole('alert').first()).toContainText(status === 401 ? 'session expired or was rejected' : 'Access denied')
       await expect(page.locator('body')).not.toContainText('UPSTREAM_PRIVATE_DETAIL')
       await expect(page.getByRole('button', { name: 'Refresh tasks', exact: true })).toBeEnabled()
-      expect(api.calls).toHaveLength(1)
+      expect(api.operationCalls).toHaveLength(1)
     })
   }
 
@@ -73,22 +85,22 @@ test.describe('simulated API frontend acceptance', () => {
       return reply(assignedTask(taskId), 201)
     })
     await page.goto('/#shopper-orders')
-    await connect(page)
+    await connect(page, api)
     await page.getByLabel('Existing merchant order UUID', { exact: true }).fill('invalid')
     await page.getByLabel('Opaque shopper actor', { exact: true }).fill('synthetic_worker')
     await page.getByLabel('Explicitly approved completion amount (USD)', { exact: true }).fill('5.01')
     await page.getByLabel('Jurisdiction reference — not clearance', { exact: true }).fill('synthetic_jurisdiction')
     await page.getByRole('button', { name: 'Record assignment', exact: true }).click()
     await expect(page.getByRole('alert')).toContainText('existing merchant order UUID')
-    expect(api.calls).toHaveLength(0)
+    expect(api.operationCalls).toHaveLength(0)
     await page.getByLabel('Existing merchant order UUID', { exact: true }).fill(orderId)
     await page.getByRole('button', { name: 'Record assignment', exact: true }).click()
     await expect(page.getByRole('alert')).toContainText('may still have completed')
     expect(assignments).toBe(1)
     await page.getByRole('button', { name: 'Record assignment', exact: true }).click()
     await expect(page.getByLabel('Task UUID', { exact: true })).toHaveValue(taskId)
-    expect(api.calls[1]).toEqual(api.calls[0])
-    expect(api.calls[0].body).toEqual({ orderId, shopperActor: 'synthetic_worker', completionAmountCents: 501, jurisdictionRef: 'synthetic_jurisdiction' })
+    expect(api.operationCalls[1]).toEqual(api.operationCalls[0])
+    expect(api.operationCalls[0].body).toEqual({ orderId, shopperActor: 'synthetic_worker', completionAmountCents: 501, jurisdictionRef: 'synthetic_jurisdiction' })
     await expect(page.getByRole('status')).toContainText('no earnings created')
     api.on('POST', `/admin/shopper/tasks/${taskId}/complete`, ({ reply }) => {
       completions++
@@ -108,9 +120,9 @@ test.describe('simulated API frontend acceptance', () => {
     await submit.click()
     await expect(page.getByRole('button', { name: '3. Review records', exact: true })).toHaveAttribute('aria-pressed', 'true')
     await expect(page.getByRole('status').first()).toContainText('$5.01 earned per order — pending_review; no money transferred.')
-    expect(api.calls[3]).toEqual(api.calls[2])
-    expect(api.calls[2].body).toEqual({ itemsConfirmed: true, substitutionsConfirmed: true, receiptRef: 'synthetic_receipt', handoffRef: 'synthetic_handoff' })
-    expect(api.calls[2].key).not.toBe(api.calls[0].key)
+    expect(api.operationCalls[3]).toEqual(api.operationCalls[2])
+    expect(api.operationCalls[2].body).toEqual({ itemsConfirmed: true, substitutionsConfirmed: true, receiptRef: 'synthetic_receipt', handoffRef: 'synthetic_handoff' })
+    expect(api.operationCalls[2].key).not.toBe(api.operationCalls[0].key)
     api.on('GET', '/admin/shopper/tasks', ({ call, reply }) => {
       expect(call.query).toBe('?limit=50&offset=0')
       return reply(taskPage([completedTask(taskId)]))
@@ -124,13 +136,6 @@ test.describe('simulated API frontend acceptance', () => {
   })
 
   test('overview loads authorized aggregate counts and refund status loads checkout history', async ({ page, api }) => {
-    api.on('GET', '/admin/overview', ({ reply }) => reply({
-      kind: 'admin_overview', generatedAt: createdAt,
-      checkouts: { placed: 3, completed: 2 },
-      refunds: { pending: 1, succeeded: 2, failed: 0, canceled: 1 },
-      manualCosts: { recordCount: 4, totalCents: '501' },
-      shopperTasks: { assigned: 2, verifiedCompleted: 3, pendingReviewEarnings: 2 },
-    }))
     api.on('GET', `/admin/checkouts/${orderId}/refund`, ({ reply }) => reply({
       kind: 'checkout_refund_status', checkoutId: orderId,
       refunds: [{ id: 'refund-row', stripeRefundId: 're_synthetic', status: 'pending',
@@ -138,8 +143,7 @@ test.describe('simulated API frontend acceptance', () => {
     }))
 
     await page.goto('/#overview')
-    await connect(page)
-    await page.getByRole('button', { name: 'Load overview', exact: true }).click()
+    await connect(page, api)
     await expect(page.getByText('5 records', { exact: true })).toBeVisible()
     await expect(page.getByText('1 pending', { exact: true })).toBeVisible()
     await expect(page.getByText('2 assigned', { exact: true })).toBeVisible()
@@ -163,21 +167,21 @@ test.describe('simulated API frontend acceptance', () => {
       return attempts === 1 ? reply({ error: 'simulated unavailable' }, 503) : reply({ refundId: 're_synthetic', status: 'pending', amountCents: 501, currency: 'usd' }, 202)
     })
     await page.goto('/#refund-desk')
-    await connect(page)
+    await connect(page, api)
     await page.getByLabel('Checkout ID', { exact: true }).fill('invalid')
     const submit = page.getByRole('button', { name: /Submit refund request/ })
     await submit.click()
     await expect(page.getByRole('alert')).toContainText('valid checkout UUID')
-    expect(api.calls).toHaveLength(0)
+    expect(api.operationCalls).toHaveLength(0)
     await page.getByLabel('Checkout ID', { exact: true }).fill(orderId)
     await submit.click()
     await expect(page.getByRole('alert')).toContainText('may still have completed')
     expect(attempts).toBe(1)
     await submit.click()
     await expect(page.getByRole('status')).toContainText('Refund pending · USD $5.01 · re_synthetic')
-    expect(api.calls[1]).toEqual(api.calls[0])
-    expect(api.calls[0].body).toEqual({ reason: 'requested_by_customer' })
-    expect(api.calls[0].key).toMatch(/^[a-f0-9-]{36}$/)
+    expect(api.operationCalls[1]).toEqual(api.operationCalls[0])
+    expect(api.operationCalls[0].body).toEqual({ reason: 'requested_by_customer' })
+    expect(api.operationCalls[0].key).toMatch(/^[a-f0-9-]{36}$/)
     await page.getByRole('button', { name: 'Clear session and private records', exact: true }).click()
     await expect(page.getByRole('status')).toHaveCount(0)
     await expect(page.getByLabel('Checkout ID', { exact: true })).toHaveValue('')
@@ -197,7 +201,7 @@ test.describe('simulated API frontend acceptance', () => {
       return reply(costReport(cost))
     })
     await page.goto('/#finance-planning')
-    await connect(page)
+    await connect(page, api)
     await page.getByLabel('UTC accounting period', { exact: true }).fill('2026-11')
     await page.getByLabel('Manual cost $', { exact: true }).fill('5.01')
     const submit = page.getByRole('button', { name: 'Record manual cost — no payment', exact: true })
@@ -206,8 +210,8 @@ test.describe('simulated API frontend acceptance', () => {
     expect(attempts).toBe(1)
     await submit.click()
     await expect(page.getByRole('status')).toContainText('Manual cost recorded: $5.01')
-    expect(api.calls[1]).toEqual(api.calls[0])
-    expect(api.calls[0].body).toEqual({ period: '2026-11', category: 'hosting', amountCents: 501 })
+    expect(api.operationCalls[1]).toEqual(api.operationCalls[0])
+    expect(api.operationCalls[0].body).toEqual({ period: '2026-11', category: 'hosting', amountCents: 501 })
     await page.getByRole('button', { name: 'Load this month’s cost report', exact: true }).click()
     await expect(page.getByRole('table')).toContainText('synthetic_admin')
     await expect(page.getByText('Total manual costs for 2026-11:', { exact: false })).toContainText('$5.01')
@@ -219,7 +223,7 @@ test.describe('simulated API frontend acceptance', () => {
     test(`${change} clears private drafts/results and aborts a pending stale response`, async ({ page, api }) => {
       api.on('POST', '/admin/finance/scenarios', ({ reply }) => reply(scenario))
       await page.goto('/#finance-planning')
-      await connect(page)
+      await connect(page, api)
       await page.getByRole('button', { name: 'Calculate estimate', exact: true }).click()
       await expect(page.getByRole('heading', { name: '$2400.00', exact: true })).toBeVisible()
       await navigation(page).getByRole('link', { name: 'Refund desk', exact: true }).click()
@@ -244,6 +248,11 @@ test.describe('simulated API frontend acceptance', () => {
       await intercepted
       await expect(page.getByRole('button', { name: 'Refresh tasks', exact: true })).toBeDisabled()
       const aborted = page.waitForEvent('requestfailed', request => request.url().includes('/admin/shopper/tasks'))
+      if (change === 'change gateway') {
+        api.on('GET', '/admin/overview', ({ reply }) => reply(overview), { origin: 'https://replacement.shopstops.example' })
+      } else if (change === 'change token') {
+        api.on('GET', '/admin/overview', ({ reply }) => reply(overview), { token: 'synthetic-replacement-not-a-credential' })
+      }
       try {
         if (change === 'clear session') await page.getByRole('button', { name: 'Clear session and private records', exact: true }).click()
         else if (change === 'change gateway') await page.getByRole('textbox', { name: 'Operator connection · public gateway URL', exact: true }).fill('https://replacement.shopstops.example/v1')
@@ -261,7 +270,12 @@ test.describe('simulated API frontend acceptance', () => {
       await expect(page.getByLabel('Checkout ID', { exact: true })).toHaveValue('')
       if (change === 'clear session') await expect(page.getByLabel('Admin session token', { exact: true })).toHaveValue('')
       expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0])
-      expect(api.calls).toHaveLength(3)
+      expect(api.operationCalls).toHaveLength(3)
+      if (change !== 'clear session') {
+        await expect.poll(() => api.calls.filter(call => call.path === '/v1/admin/overview').length).toBe(2)
+        const latest = api.calls.filter(call => call.path === '/v1/admin/overview')[1]
+        expect(latest.origin).toBe(change === 'change gateway' ? 'https://replacement.shopstops.example' : 'https://acceptance.shopstops.example')
+      }
     })
   }
 
