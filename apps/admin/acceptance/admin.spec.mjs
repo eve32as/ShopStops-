@@ -1,15 +1,7 @@
 import { test, expect, connect, navigation } from './harness.mjs'
-import { assignedTask, completedTask, costReport, createdAt, manualCost, orderId, scenario, taskPage } from './fixtures.mjs'
+import { assignedTask, completedTask, costReport, createdAt, gateway, manualCost, orderId, overview, replacementGateway, replacementToken, scenario, taskPage } from './fixtures.mjs'
 
 test.describe('simulated API frontend acceptance', () => {
-  const overview = {
-    kind: 'admin_overview', generatedAt: createdAt,
-    checkouts: { placed: 3, completed: 2 },
-    refunds: { pending: 1, succeeded: 2, failed: 0, canceled: 1 },
-    manualCosts: { recordCount: 4, totalCents: '501' },
-    shopperTasks: { assigned: 2, verifiedCompleted: 3, pendingReviewEarnings: 2 },
-  }
-
   test.beforeEach(({ api }) => {
     api.on('GET', '/admin/overview', ({ reply }) => reply(overview))
   })
@@ -147,6 +139,9 @@ test.describe('simulated API frontend acceptance', () => {
     await expect(page.getByText('5 records', { exact: true })).toBeVisible()
     await expect(page.getByText('1 pending', { exact: true })).toBeVisible()
     await expect(page.getByText('2 assigned', { exact: true })).toBeVisible()
+    expect(api.calls.map(call => call.path)).toEqual(['/v1/admin/overview'])
+    await page.getByRole('button', { name: 'Refresh overview', exact: true }).click()
+    await expect.poll(() => api.calls.length).toBe(2)
 
     await navigation(page).getByRole('link', { name: 'Refund desk', exact: true }).click()
     await page.getByLabel('Checkout ID', { exact: true }).fill(orderId)
@@ -155,6 +150,7 @@ test.describe('simulated API frontend acceptance', () => {
     await expect(page.getByText('Stripe re_synthetic', { exact: true })).toBeVisible()
 
     expect(api.calls.map(call => `${call.method} ${call.path}`)).toEqual([
+      'GET /v1/admin/overview',
       'GET /v1/admin/overview',
       `GET /v1/admin/checkouts/${orderId}/refund`,
     ])
@@ -249,14 +245,14 @@ test.describe('simulated API frontend acceptance', () => {
       await expect(page.getByRole('button', { name: 'Refresh tasks', exact: true })).toBeDisabled()
       const aborted = page.waitForEvent('requestfailed', request => request.url().includes('/admin/shopper/tasks'))
       if (change === 'change gateway') {
-        api.on('GET', '/admin/overview', ({ reply }) => reply(overview), { origin: 'https://replacement.shopstops.example' })
+        api.on('GET', '/admin/overview', ({ reply }) => reply(overview), { origin: new URL(replacementGateway).origin })
       } else if (change === 'change token') {
-        api.on('GET', '/admin/overview', ({ reply }) => reply(overview), { token: 'synthetic-replacement-not-a-credential' })
+        api.on('GET', '/admin/overview', ({ reply }) => reply(overview), { token: replacementToken })
       }
       try {
         if (change === 'clear session') await page.getByRole('button', { name: 'Clear session and private records', exact: true }).click()
-        else if (change === 'change gateway') await page.getByRole('textbox', { name: 'Operator connection · public gateway URL', exact: true }).fill('https://replacement.shopstops.example/v1')
-        else await page.getByLabel('Admin session token', { exact: true }).fill('synthetic-replacement-not-a-credential')
+        else if (change === 'change gateway') await page.getByRole('textbox', { name: 'Operator connection · public gateway URL', exact: true }).fill(replacementGateway)
+        else await page.getByLabel('Admin session token', { exact: true }).fill(replacementToken)
         await aborted
       } finally { release() }
       await expect(page.getByRole('button', { name: '1. Assign order', exact: true })).toHaveAttribute('aria-pressed', 'true')
@@ -274,7 +270,9 @@ test.describe('simulated API frontend acceptance', () => {
       if (change !== 'clear session') {
         await expect.poll(() => api.calls.filter(call => call.path === '/v1/admin/overview').length).toBe(2)
         const latest = api.calls.filter(call => call.path === '/v1/admin/overview')[1]
-        expect(latest.origin).toBe(change === 'change gateway' ? 'https://replacement.shopstops.example' : 'https://acceptance.shopstops.example')
+        expect(latest.origin).toBe(new URL(change === 'change gateway' ? replacementGateway : gateway).origin)
+      } else {
+        expect(api.calls.filter(call => call.path === '/v1/admin/overview')).toHaveLength(1)
       }
     })
   }

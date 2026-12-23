@@ -49,7 +49,10 @@ export const test = base.extend({
 export async function connect(page, api) {
   await page.getByText(/^Operator connection · Setup required$/).click()
   await page.getByRole('textbox', { name: 'Operator connection · public gateway URL' }).fill(gateway)
-  await page.getByLabel('Admin session token', { exact: true }).fill(syntheticToken)
+  await Promise.all([
+    page.waitForResponse(response => response.url() === `${gateway}/admin/overview` && response.request().method() === 'GET'),
+    page.getByLabel('Admin session token', { exact: true }).fill(syntheticToken),
+  ])
   await expect.poll(() => api.calls.filter(call => call.path === '/v1/admin/overview').length).toBe(1)
 }
 
