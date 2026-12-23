@@ -92,8 +92,8 @@ main-branch subject above. The operator approved the saved correction plan:
 **zero added, one role updated, zero destroyed**. The update changed only the
 exact subject, not ECR permissions, audience, issuer or branch scope; no wildcard
 or legacy-subject acceptance was added. Live IAM read-back and a subsequent
-no-change Terraform plan verified the result. The source correction remains
-local and must be submitted through Git to prevent configuration regression.
+no-change Terraform plan verified the result. The source correction was merged
+in PR #11 so the repository matches the applied trust configuration.
 
 ## Published staging artifact — not executed
 
@@ -118,3 +118,30 @@ seven known-vulnerability matches in the published ELF's Go standard library
 and `golang.org/x/text` dependency. See the [binary scan report](staging-migration-image-scan.md)
 for the artifact, database timestamp, fixed-version guidance and limitations.
 The artifact remains unapproved for execution; it was extracted but not run.
+
+The patched staging replacement was subsequently published and the exact ECR
+artifact scanned without execution. See the [updated binary scan report](staging-migration-image-scan.md#published-patched-staging-artifact--2026-12-23)
+for the new digest, clean time-bound Go binary result, and failed/unsupported ECR
+scan limitation. The older artifact remains blocked and no migration was run.
+
+## Migration-runner follow-up — local only
+
+Read-only RDS metadata on 2026-12-23 showed `shopstops-staging` available,
+encrypted, not publicly accessible, protected from deletion, and configured for
+seven-day backups, with a reported latest restorable time. It is single-AZ.
+Those settings do **not** prove that a backup can be restored or that a migration
+rehearsal has occurred; the database schema and migration ledger remain unknown.
+
+A local runner update replaces an invalid AWS CLI ECS Exec flag with the
+documented `--disable-execute-command`, aligns evidence-label syntax with the
+migration executable, and validates expected staging account resource outputs
+before registration. Mocked tests cover these validations; no real ECS task
+or database operation was run. Exact names are tied to the current staging IaC
+and will need review if that infrastructure changes. Still independently verify
+the secret's actual target, database role and TLS setup, approved image/provenance,
+backup recovery and restore rehearsal before authorizing any apply. A real plan
+registers a task definition and starts a potentially billable ECS task, and is
+not authorized by these local tests.
+If the ECS waiter times out or the operator interrupts the script, the task may
+continue running. Check its actual state and logs before any retry; the runner
+does not automatically stop it or prove whether a database operation committed.

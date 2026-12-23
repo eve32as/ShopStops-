@@ -31,12 +31,12 @@ printf 'terraform %s %s\n' "$3" "$4" >> "$MOCK_DIR/events"
 if [[ "$4" == "$EMPTY_OUTPUT" ]]; then printf '%s' "$EMPTY_VALUE"; exit 0; fi
 case "$3 $4" in
   '-json ecr_repository_urls') printf '%s\n' '{"shopstops-migrate":"744135172317.dkr.ecr.us-east-1.amazonaws.com/shopstops-migrate"}' ;;
-  '-raw migration_execution_role_arn') printf '%s\n' 'arn:aws:iam::744135172317:role/mock-execution' ;;
-  '-raw migration_task_role_arn') printf '%s\n' 'arn:aws:iam::744135172317:role/mock-task' ;;
-  '-raw database_url_secret_arn') printf '%s\n' 'arn:aws:secretsmanager:us-east-1:744135172317:secret:mock-database' ;;
-  '-raw migration_log_group_name') printf '%s\n' '/mock/migration-logs' ;;
-  '-raw migration_security_group_id') printf '%s\n' 'sg-mock' ;;
-  '-json private_subnet_ids') printf '%s\n' '["subnet-mock"]' ;;
+  '-raw migration_execution_role_arn') printf '%s\n' 'arn:aws:iam::744135172317:role/shopstops-staging-migration-execution' ;;
+  '-raw migration_task_role_arn') printf '%s\n' 'arn:aws:iam::744135172317:role/shopstops-staging-migration-task' ;;
+  '-raw database_url_secret_arn') printf '%s\n' 'arn:aws:secretsmanager:us-east-1:744135172317:secret:shopstops/staging/database-url-Ab1234' ;;
+  '-raw migration_log_group_name') printf '%s\n' '/ecs/shopstops-staging-migration' ;;
+  '-raw migration_security_group_id') printf '%s\n' 'sg-1234abcd' ;;
+  '-json private_subnet_ids') printf '%s\n' '["subnet-1234abcd"]' ;;
   *) printf 'Unexpected mock Terraform request\n' >&2; exit 92 ;;
 esac
 MOCK
@@ -66,7 +66,9 @@ PY
     /bin/cp "$task_file" "$MOCK_DIR/task-capture.json"
     [[ "$REGISTER_FAIL" == 0 ]] || exit 98
     printf '%s\n' 'arn:aws:ecs:us-east-1:744135172317:task-definition/mock:1' ;;
-  'ecs run-task') printf '%s\n' 'arn:aws:ecs:us-east-1:744135172317:task/mock' ;;
+  'ecs run-task')
+    [[ " $* " == *' --disable-execute-command '* && " $* " != *' --enable-execute-command=false '* ]] || exit 102
+    printf '%s\n' 'arn:aws:ecs:us-east-1:744135172317:task/mock' ;;
   'ecs wait') [[ "${3:-}" == tasks-stopped ]] || exit 99 ;;
   'ecs describe-tasks')
     case " $* " in
@@ -125,9 +127,9 @@ with open(sys.argv[1], encoding='utf-8') as f:
 container = task['containerDefinitions'][0]
 assert container['secrets'] == [{
     'name': 'DATABASE_URL',
-    'valueFrom': 'arn:aws:secretsmanager:us-east-1:744135172317:secret:mock-database',
+    'valueFrom': 'arn:aws:secretsmanager:us-east-1:744135172317:secret:shopstops/staging/database-url-Ab1234',
 }]
-assert container['logConfiguration']['options']['awslogs-group'] == '/mock/migration-logs'
+assert container['logConfiguration']['options']['awslogs-group'] == '/ecs/shopstops-staging-migration'
 assert container['command'] == ['--mode=plan', '--migrations-dir=/db/migrations',
                                 '--expected-database=shopstops', '--timeout=15m']
 assert not any(item.get('name') == 'DATABASE_URL' for item in container.get('environment', []))
@@ -178,6 +180,27 @@ for output in database_url_secret_arn migration_log_group_name; do
     assert_clean
     printf 'PASS: %s %s fails before task construction and ECS\n' "$kind" "$output"
   done
+done
+
+for output in migration_execution_role_arn migration_task_role_arn database_url_secret_arn migration_log_group_name migration_security_group_id private_subnet_ids ecr_repository_urls; do
+  reset_case
+  EMPTY_OUTPUT="$output"
+  case "$output" in
+    private_subnet_ids) EMPTY_VALUE='["subnet-1234abcd", "subnet-1234abcd"]' ;;
+    ecr_repository_urls) EMPTY_VALUE='{"shopstops-migrate":"other.invalid/migrate"}' ;;
+    *) EMPTY_VALUE='invalid"value' ;;
+  esac
+  if run_migration plan; then echo "FAIL: malformed $output accepted" >&2; exit 1; fi
+  if grep -q '^ecs ' "$temp_dir/events"; then echo "FAIL: malformed $output reached ECS" >&2; exit 1; fi
+  assert_clean
+  printf 'PASS: malformed %s fails before ECS\n' "$output"
+done
+
+for label in '.invalid' '/invalid' ':invalid' '-invalid'; do
+  reset_case
+  if run_migration apply --backup-reference "$label" --restore-test-reference restore-1; then echo 'FAIL: invalid label accepted' >&2; exit 1; fi
+  [[ ! -s "$temp_dir/events" ]] || { echo 'FAIL: invalid label reached AWS' >&2; exit 1; }
+  printf 'PASS: invalid evidence label %s rejected before AWS\n' "$label"
 done
 
 reset_case
