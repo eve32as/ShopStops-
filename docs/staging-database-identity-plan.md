@@ -16,9 +16,12 @@ any staging changes. Production needs its own separate review.
 - The migration execution IAM role can retrieve the current database URL
   secret. The service-runtime configuration accepts a database URL secret ARN
   for the API, but the reviewed configuration alone does not establish which
-  secret a deployed API uses or whether one is running. The migration runner
-  currently reads and validates the specific shared secret ARN; simply creating
-  a different secret would not route the runner to it.
+  secret a deployed API uses or whether one is running. The updated migration
+  runner requires an explicitly supplied, separately named migration URL secret
+  ARN and no longer selects the shared secret. The current checked-in execution
+  policy grants access only to the shared secret, not the new migration secret;
+  creating the latter alone does not grant the task permission to retrieve it.
+  The new secret and exact IAM change need separate review and authorization.
 - The migration task role and execution role have different purposes: the ECS
   agent uses the execution role for image, secret and log access, while the
   task role is attached to the container. The checked-in task role has no
@@ -61,6 +64,8 @@ any staging changes. Production needs its own separate review.
    IAM policy together, retaining account, region and target checks. Update
    the API wiring independently. Do not point either role at a new secret until
    the associated identity, access policy and rotation process are verified.
+  A correctly named secret is not proof of its username, target, privileges or
+  TLS settings; recheck those privately before any live task.
 
 ## Draft API access inventory — not a grant policy
 
