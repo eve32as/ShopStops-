@@ -69,6 +69,16 @@ variable "database_url_secret_arn" {
   }
 }
 
+variable "use_us_east_1_rds_ca_bundle" {
+  type        = bool
+  default     = false
+  description = "Explicitly select the API image's reviewed us-east-1 RDS root bundle; image and database region must be verified separately."
+  validation {
+    condition     = !var.use_us_east_1_rds_ca_bundle || var.aws_region == "us-east-1"
+    error_message = "The bundled us-east-1 RDS roots may only be selected for us-east-1 runtime configuration."
+  }
+}
+
 variable "internal_token_secret_arn" {
   type = string
   validation {
