@@ -70,6 +70,16 @@ route policy and backend queries must be reviewed together; route authorization
 is not a substitute for database privileges. The API uses a shared repository
 connection rather than a separate PostgreSQL role per HTTP actor.
 
+The gateway enables customer nearby/catalog/order and priority-pricing routes;
+merchant catalog/store/subscription routes; admin refund, finance, shopper,
+overview and refund-status routes; and the Stripe webhook. The webhook is
+unauthenticated by bearer token and relies on Stripe signature verification.
+See the exact [gateway allowlist](../internal/gateway/routes.go) and
+[backend handler wiring](../internal/httpapi/server.go). Some checkout,
+payment, driver and dispatch handlers are still mounted in the backend but are
+blocked by the gateway. This is safe only while clients cannot bypass the
+gateway; a shared API database login cannot distinguish the HTTP actor or route.
+
 | Area | Direct repository access to review | Source |
 | --- | --- | --- |
 | Customer nearby and catalog | Reads `store_locations`, `merchants`, `merchant_storefront_visibility`, `catalog_items`; calls `nearby_subscribed_merchants`. | [Repository queries](../internal/httpapi/server.go) |
@@ -103,10 +113,11 @@ negative cases with actual distinct logins before approving a grant matrix.
   authentication, other API operations, a complete grant matrix, AWS RDS
   permissions or restoration. An approved complete rehearsal against a restored
   copy remains required; do not bypass no-adoption and ledger checks.
-- A local, not-yet-hosted-tested extension of this rehearsal uses separate
-  disposable PostgreSQL logins and checks rejection of an incorrect password.
-  It still does not test staging secrets, RDS, a complete API grant matrix or a
-  restored database; CI must pass before treating the extension as evidence.
+- The extension using separate disposable PostgreSQL login roles, validating
+  their session identity/memberships, rejecting an incorrect password and
+  checking selected API operations passed in [CI run 51530655416](https://github.com/eve32as/ShopStops-/actions/runs/51530655416).
+  It does not test staging Secrets Manager values or IAM wiring, RDS, a complete
+  API grant matrix, or a restored database.
 - Verified staging backup and independently documented restore rehearsal,
   actual target and effective roles/privileges, reviewed migration image and
   provenance, and a live `verify-full` TLS check. A backup setting or an
