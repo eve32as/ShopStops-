@@ -130,6 +130,7 @@ assert container['secrets'] == [{
     'valueFrom': 'arn:aws:secretsmanager:us-east-1:744135172317:secret:shopstops/staging/database-url-Ab1234',
 }]
 assert container['logConfiguration']['options']['awslogs-group'] == '/ecs/shopstops-staging-migration'
+assert container['environment'] == [{'name': 'PGSSLROOTCERT', 'value': '/etc/shopstops/rds-us-east-1-bundle.pem'}]
 assert container['command'] == ['--mode=plan', '--migrations-dir=/db/migrations',
                                 '--expected-database=shopstops', '--timeout=15m']
 assert not any(item.get('name') == 'DATABASE_URL' for item in container.get('environment', []))

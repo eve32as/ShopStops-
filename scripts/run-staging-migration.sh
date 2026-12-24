@@ -117,6 +117,7 @@ cat >"$task_file" <<EOF
     "user":"10001:10001",
     "readonlyRootFilesystem":true,
     "command":$container_args_json,
+    "environment":[{"name":"PGSSLROOTCERT","value":"/etc/shopstops/rds-us-east-1-bundle.pem"}],
     "secrets":[{"name":"DATABASE_URL","valueFrom":"$secret_arn"}],
     "linuxParameters":{"capabilities":{"drop":["ALL"]}},
     "logConfiguration":{"logDriver":"awslogs","options":{"awslogs-group":"$log_group","awslogs-region":"$AWS_REGION","awslogs-stream-prefix":"migration","mode":"non-blocking","max-buffer-size":"4m"}}

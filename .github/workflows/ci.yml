@@ -232,6 +232,10 @@ jobs:
           for service in api gateway migrate; do
             container_id="$(docker create "shopstops-${service}:ci")"
             docker cp "${container_id}:/shopstops-${service}" "$scan_dir/shopstops-${service}"
+            if [[ "$service" == migrate ]]; then
+              docker cp "${container_id}:/etc/shopstops/rds-us-east-1-bundle.pem" "$scan_dir/rds-ca.pem"
+              echo "b1711d12bae51838581281e23b6cb97b1074016873b4dafc80ed14002462dd77  $scan_dir/rds-ca.pem" | sha256sum --check --status
+            fi
             docker rm "$container_id" >/dev/null
             container_id=''
             "$scan_dir/govulncheck" -mode=binary "$scan_dir/shopstops-${service}"

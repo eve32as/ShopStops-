@@ -166,3 +166,27 @@ RDS trust remains **unverified** and is likely incompatible unless an approved
 RDS CA is supplied by a reviewed method. Do not weaken TLS verification. The
 master-credential issue, effective trust, role grants and backup/restore rehearsal
 require review before starting a staging task or applying migrations.
+
+### Proposed staging TLS remediation — not deployed
+
+The migration image build now downloads AWS's `us-east-1` RDS regional root
+bundle over HTTPS and requires the reviewed SHA-256 checksum
+`b1711d12bae51838581281e23b6cb97b1074016873b4dafc80ed14002462dd77` before
+copying it to `/etc/shopstops/rds-us-east-1-bundle.pem`. The regular system CA
+bundle remains unchanged. The staging migration task sets `PGSSLROOTCERT` to
+the RDS bundle; the URL must still specify `sslmode=verify-full` and PostgreSQL
+hostname verification remains mandatory. This is scoped to the migration task,
+not an application or production CA configuration.
+
+An explicit `sslrootcert` in the database URL takes precedence over
+`PGSSLROOTCERT`. The earlier secret preflight found no such override, but the
+secret may change; verify its effective settings again before any live task.
+
+Local no-network configuration tests verified that the PostgreSQL driver loads
+an explicitly supplied root and preserves hostname verification; missing roots
+and weaker remote TLS modes fail. Mocked task tests verify the environment
+setting. CI is configured to check the file checksum in the built image. The
+new image has not yet been built, published, or tested against RDS. AWS CA
+rotation requires an explicit reviewed bundle/checksum update; a changed bundle
+will fail the build rather than being silently trusted. These changes do not
+resolve the master-credential issue or establish a restore rehearsal.
