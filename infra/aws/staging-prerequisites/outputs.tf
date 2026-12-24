@@ -16,3 +16,4 @@ output "migration_security_group_id" { value = aws_security_group.migration.id }
 output "migration_execution_role_arn" { value = aws_iam_role.migration_execution.arn }
 output "migration_task_role_arn" { value = aws_iam_role.migration_task.arn }
 output "migration_log_group_name" { value = aws_cloudwatch_log_group.migration.name }
+output "migration_database_url_secret_arn" { value = var.migration_database_url_secret_arn }

@@ -33,6 +33,7 @@ case "$3 $4" in
   '-json ecr_repository_urls') printf '%s\n' '{"shopstops-migrate":"744135172317.dkr.ecr.us-east-1.amazonaws.com/shopstops-migrate"}' ;;
   '-raw migration_execution_role_arn') printf '%s\n' 'arn:aws:iam::744135172317:role/shopstops-staging-migration-execution' ;;
   '-raw migration_task_role_arn') printf '%s\n' 'arn:aws:iam::744135172317:role/shopstops-staging-migration-task' ;;
+  '-raw migration_database_url_secret_arn') printf '%s\n' "$MOCK_MIGRATION_SECRET" ;;
   '-raw migration_log_group_name') printf '%s\n' '/ecs/shopstops-staging-migration' ;;
   '-raw migration_security_group_id') printf '%s\n' 'sg-1234abcd' ;;
   '-json private_subnet_ids') printf '%s\n' '["subnet-1234abcd"]' ;;
@@ -97,6 +98,7 @@ run_migration() {
     AWS_IGNORE_CONFIGURED_ENDPOINT_URLS=false MOCK_DIR="$temp_dir" MOCK_ACCOUNT="$MOCK_ACCOUNT" \
     STS_FAIL="$STS_FAIL" MISSING_OUTPUT="$MISSING_OUTPUT" EMPTY_OUTPUT="$EMPTY_OUTPUT" \
     EMPTY_VALUE="$EMPTY_VALUE" REGISTER_FAIL="$REGISTER_FAIL" MOCK_EXIT_CODE="$MOCK_EXIT_CODE" \
+    MOCK_MIGRATION_SECRET="$MOCK_MIGRATION_SECRET" \
     MIGRATION_DATABASE_URL_SECRET_ARN="$MOCK_MIGRATION_SECRET" \
     MIGRATION_IMAGE_URI='744135172317.dkr.ecr.us-east-1.amazonaws.com/shopstops-migrate@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
     /bin/bash "$source_script" "$@" > "$temp_dir/output" 2>&1
@@ -117,6 +119,7 @@ run_migration plan || { echo 'FAIL: mocked plan failed' >&2; cat "$temp_dir/outp
 [[ "$(head -n 1 "$temp_dir/events")" == 'sts get-caller-identity' ]]
 if grep -Fxq -- 'terraform -raw database_url_secret_arn' "$temp_dir/events"; then echo 'FAIL: shared database secret was requested' >&2; exit 1; fi
 grep -Fxq -- 'terraform -raw migration_log_group_name' "$temp_dir/events"
+grep -Fxq -- 'terraform -raw migration_database_url_secret_arn' "$temp_dir/events"
 grep -Fxq 'ecs register-task-definition' "$temp_dir/events"
 grep -Fxq 'ecs run-task' "$temp_dir/events"
 grep -Fxq 'ecs wait' "$temp_dir/events"
@@ -165,7 +168,7 @@ for scenario in wrong-account sts-failure wrong-region; do
   printf 'PASS: %s fails before Terraform and ECS\n' "$scenario"
 done
 
-for output in migration_log_group_name; do
+for output in migration_log_group_name migration_database_url_secret_arn; do
   for kind in missing empty whitespace; do
     reset_case
     case "$kind" in
@@ -184,7 +187,7 @@ for output in migration_log_group_name; do
   done
 done
 
-for output in migration_execution_role_arn migration_task_role_arn migration_log_group_name migration_security_group_id private_subnet_ids ecr_repository_urls; do
+for output in migration_execution_role_arn migration_task_role_arn migration_database_url_secret_arn migration_log_group_name migration_security_group_id private_subnet_ids ecr_repository_urls; do
   reset_case
   EMPTY_OUTPUT="$output"
   case "$output" in
@@ -213,6 +216,14 @@ if run_migration apply --backup-reference backup-1 --restore-test-reference rest
 [[ ! -s "$temp_dir/events" && ! -s "$temp_dir/task-paths" ]] || { echo 'FAIL: apply with shared secret reached AWS' >&2; exit 1; }
 assert_clean
 echo 'PASS: apply rejects shared database secret before AWS'
+
+reset_case
+EMPTY_OUTPUT=migration_database_url_secret_arn
+EMPTY_VALUE='arn:aws:secretsmanager:us-east-1:744135172317:secret:shopstops/staging/migration-database-url-Zz9999'
+if run_migration plan; then echo 'FAIL: IAM/runner secret mismatch accepted' >&2; exit 1; fi
+if grep -q '^ecs ' "$temp_dir/events" || [[ -s "$temp_dir/task-paths" ]]; then echo 'FAIL: secret mismatch reached ECS' >&2; exit 1; fi
+assert_clean
+echo 'PASS: runner secret must match Terraform IAM policy input'
 
 for label in '.invalid' '/invalid' ':invalid' '-invalid'; do
   reset_case

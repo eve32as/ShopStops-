@@ -52,6 +52,20 @@ variable "db_username" {
   default = "shopstops_app"
 }
 
+variable "migration_database_url_secret_arn" {
+  type        = string
+  default     = ""
+  description = "Optional exact ARN of an independently provisioned and reviewed migration URL secret; empty grants no database secret access."
+
+  validation {
+    condition = var.migration_database_url_secret_arn == "" || (
+      var.expected_aws_account_id == "744135172317" &&
+      can(regex("^arn:aws:secretsmanager:us-east-1:744135172317:secret:shopstops/staging/migration-database-url-[A-Za-z0-9]{6}$", var.migration_database_url_secret_arn))
+    )
+    error_message = "Use the exact separately reviewed staging migration secret ARN in account 744135172317, or leave empty."
+  }
+}
+
 variable "availability_zones" {
   type    = list(string)
   default = ["us-east-1a", "us-east-1b"]

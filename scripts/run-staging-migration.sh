@@ -69,12 +69,14 @@ repo_url="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prereq
 
 execution_role_arn="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -raw migration_execution_role_arn)"
 task_role_arn="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -raw migration_task_role_arn)"
+configured_secret_arn="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -raw migration_database_url_secret_arn)"
 log_group="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -raw migration_log_group_name)"
 security_group_id="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -raw migration_security_group_id)"
 private_subnet_ids="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -json private_subnet_ids)"
 
 [[ "$execution_role_arn" == 'arn:aws:iam::744135172317:role/shopstops-staging-migration-execution' ]] || { echo 'Invalid migration execution role output.' >&2; exit 1; }
 [[ "$task_role_arn" == 'arn:aws:iam::744135172317:role/shopstops-staging-migration-task' ]] || { echo 'Invalid migration task role output.' >&2; exit 1; }
+[[ "$configured_secret_arn" == "$secret_arn" ]] || { echo 'Migration secret ARN does not match the Terraform execution-role policy input.' >&2; exit 1; }
 [[ "$log_group" == '/ecs/shopstops-staging-migration' ]] || { echo 'Invalid migration log group output.' >&2; exit 1; }
 [[ "$security_group_id" =~ ^sg-([a-f0-9]{8}|[a-f0-9]{17})$ ]] || { echo 'Invalid migration security group output.' >&2; exit 1; }
 subnets="$(python3 -c '
