@@ -155,7 +155,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, 401, "invalid bearer token")
 			return
 		}
-		if id.role != op.role || !validText(id.actor, 200) || (id.role == "merchant" && !uuidPattern.MatchString(id.actor)) {
+		if !roleAllowed(id.role, op.role) || !validText(id.actor, 200) || (id.role == "merchant" && !uuidPattern.MatchString(id.actor)) {
 			fail(w, 403, "role required")
 			return
 		}

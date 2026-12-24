@@ -14,7 +14,9 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/eve32as/ShopStops-/internal/checkr"
 	"github.com/eve32as/ShopStops-/internal/httpapi"
+	"github.com/eve32as/ShopStops-/internal/routing"
 )
 
 func main() {
@@ -38,6 +40,12 @@ func main() {
 	stripeSecretKey := os.Getenv("STRIPE_SECRET_KEY")
 	stripeWebhookSecret := os.Getenv("STRIPE_WEBHOOK_SECRET")
 	stripeMerchantPriceID := os.Getenv("STRIPE_MERCHANT_MONTHLY_PRICE_ID")
+	checkrAPIKey := os.Getenv("CHECKR_API_KEY")
+	checkrPackageID := os.Getenv("CHECKR_PACKAGE_ID")
+	if (checkrAPIKey == "") != (checkrPackageID == "") {
+		logger.Error("CHECKR_API_KEY and CHECKR_PACKAGE_ID must both be configured")
+		os.Exit(1)
+	}
 	if (stripeSecretKey == "") != (stripeWebhookSecret == "") {
 		logger.Error("STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET must both be configured")
 		os.Exit(1)
@@ -76,16 +84,34 @@ func main() {
 	startupCancel()
 
 	repository := httpapi.NewPostgresRepository(db, deliveryFeeCents, serviceFeeCents, priority).WithExtraPickupPricing(extraPickup)
-	var handler http.Handler
-	if stripeSecretKey == "" {
-		handler = httpapi.New(repository, apiToken, logger)
-	} else {
-		handler = httpapi.NewWithPayments(
-			repository, apiToken, logger,
-			httpapi.NewStripeGateway(stripeSecretKey), stripeWebhookSecret,
-			stripeMerchantPriceID,
-		)
+	var router *routing.OSRMClient
+	osrmBaseURL := os.Getenv("SHOPSTOPS_OSRM_BASE_URL")
+	if osrmBaseURL == "" {
+		osrmBaseURL = os.Getenv("OSRM_URL")
 	}
+	if osrmBaseURL != "" {
+		router, err = routing.NewValidatedOSRMClient(osrmBaseURL)
+		if err != nil {
+			logger.Error("invalid OSRM base URL", "error", err)
+			os.Exit(1)
+		}
+	}
+	var payments httpapi.PaymentGateway
+	if stripeSecretKey != "" {
+		payments = httpapi.NewStripeGateway(stripeSecretKey)
+	}
+	var screening httpapi.DriverScreeningProvider
+	if checkrAPIKey != "" {
+		screening, err = checkr.NewClient(checkrAPIKey, checkrPackageID, envOr("CHECKR_BASE_URL", ""))
+		if err != nil {
+			logger.Error("invalid Checkr configuration", "error", err)
+			os.Exit(1)
+		}
+	}
+	handler := httpapi.NewWithIntegrations(
+		repository, apiToken, logger, payments, stripeWebhookSecret,
+		router, stripeMerchantPriceID, screening,
+	)
 
 	server := &http.Server{
 		Addr:              envOr("HTTP_ADDR", ":8080"),

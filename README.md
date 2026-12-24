@@ -6,20 +6,11 @@ ready orders into a bundle and persisting its pickup/drop-off queue.
 
 ## Database
 
-Apply `db/migrations/001_delivery_foundation.sql`,
-`db/migrations/002_unified_marketplace.sql`,
-`db/migrations/003_stripe_checkout_payments.sql`,
-`db/migrations/004_billing_refunds_disputes.sql`, and
-`db/migrations/005_driver_stop_progress.sql`, and
-`db/migrations/006_catalog_orders.sql`, and
-[db/migrations/007_merchant_catalog_management.sql](db/migrations/007_merchant_catalog_management.sql), and
-[db/migrations/008_finance_costs.sql](db/migrations/008_finance_costs.sql),
-[db/migrations/009_priority_test_checkout.sql](db/migrations/009_priority_test_checkout.sql), and
-[db/migrations/010_shopper_completion.sql](db/migrations/010_shopper_completion.sql), and
-[db/migrations/011_extra_pickup_test_checkout.sql](db/migrations/011_extra_pickup_test_checkout.sql) on PostgreSQL 14+ with PostGIS 3.x
-installed. The migrations create dispatch, unified-basket, catalog, and order
-models; spatial queries; transaction-safe order/merchant limits; immutable
-multi-stop routes; payment/tax ledger records; and outbox events.
+Apply every `db/migrations/*.sql` file in lexical order on PostgreSQL 14+ with
+PostGIS 3.x installed (the integration script uses this order). The migrations
+create dispatch, unified-basket, catalog, and order models; spatial queries;
+transaction-safe order/merchant limits; immutable multi-stop routes; payment/tax
+ledger records; and outbox events.
 
 See [`docs/architecture.md`](docs/architecture.md) for MVP assumptions, service
 boundaries, workflows, and operational guidance. The initial HTTP interface is
@@ -87,6 +78,22 @@ unset. The checkout endpoint builds the merchant item lines from each order's
 `item_subtotal_cents` snapshot and applies the D.C. surcharge from the configured
 jurisdiction polygon.
 
+Route optimization requests are available to gateway-authorized dispatchers and
+admins. They are limited to eligible unassigned, unstarted routes, return a
+preview, and require explicit approval; applying a preview checks that the saved
+route snapshot is still current. Run the asynchronous worker separately with
+`DATABASE_URL`, `SHOPSTOPS_OSRM_BASE_URL`, and a positive
+`SHOPSTOPS_ROUTE_COST_CENTS_PER_MILE`:
+
+```sh
+go run ./cmd/shopstops-route-optimizer
+```
+
+The worker compares the existing pickup order with the pickup swap for the
+supported three-stop route shape. Estimated cost savings are operator-configured
+estimates, not guaranteed profit. Actual mileage and delivery time are reported
+only when the route has GPS samples and completed stop events.
+
 The payment endpoint creates one idempotent PaymentIntent from the persisted
 invoice. Configure Stripe to send `payment_intent.succeeded`,
 `payment_intent.processing`, `payment_intent.payment_failed`,
@@ -132,7 +139,8 @@ returned to the authenticated customer.
 Starter clients are in `apps/mobile` (Expo iOS/Android) and `apps/admin` (Vite
 web). The mobile client provides nearby-store discovery, checkout/payment,
 assigned-route viewing and foreground GPS sharing, and merchant subscription
-setup. The admin client provides the existing full-refund operation. Both
+setup. The admin client provides the full-refund workflow and an explicit
+route-optimization preview/approval workspace. Both
 expect an identity-aware public gateway to validate user session tokens and
 inject backend actor/role headers. Neither client may receive the backend
 Stripe secret or internal API token.

@@ -155,12 +155,28 @@ the original checkout; a different request using that key is rejected.
 `create_unified_route` requires a paid basket containing an anchor restaurant
 order and exactly one partner merchant. It persists the mandatory immutable
 sequence: restaurant pickup, adjacent merchant pickup, customer drop-off.
-`unified_route_legs` stores road-network distance/duration returned by an OSRM
-or Google Maps matrix integration; this repository does not call either vendor
-or provide turn-by-turn navigation. Driver clients should sample GPS every five
-seconds; `record_driver_location` enforces assigned active routes, idempotency,
-and no more than one sample per five seconds. Route/authenticated API processes
-must reject client attempts to reorder stops.
+`POST /checkouts/{checkoutId}/route` reads these stop coordinates from the
+database, calculates both legs with the OSRM client, and persists the route and
+measurements and GeoJSON path geometry atomically. Each OSRM request has a 450 ms deadline and propagates
+caller cancellation. Set `SHOPSTOPS_OSRM_BASE_URL` to enable this endpoint; it
+returns service unavailable when no router is configured and gateway timeout
+when OSRM exceeds its deadline. Route creation is idempotent by
+`Idempotency-Key`, and OSRM calls occur outside the database transaction. The
+repository does not provide turn-by-turn navigation. Driver clients should
+sample GPS every five seconds;
+`record_driver_location` enforces assigned active routes, idempotency, and no
+more than one sample per five seconds. Drivers can request
+`POST /driver/routes/{routeId}/reroute` after a fresh GPS sample; it is separate
+from paid route creation, which remains dispatch/admin-only. The reroute
+operation compares the OSRM distance from the latest driver location to the
+next eligible stop against that stored leg, and persists a replacement only
+when it is more than 0.2 miles longer. The update is audited, updates the
+remaining leg's ETA, and publishes `delivery.route.rerouted`. Customers can poll
+`GET /shopper/orders/{orderId}/track`; ownership is checked against the order's
+customer reference, stale driver locations are hidden after 60 seconds, and the
+response omits driver identity. The mobile shopper screen polls every four
+seconds while open. Route/authenticated API processes must reject client
+attempts to reorder stops.
 
 Migration `003_stripe_checkout_payments.sql` records verified Stripe checkout
 events and transfer source charges. The Go API's authenticated
@@ -223,25 +239,125 @@ Stripe Price in addition to the Stripe API and webhook secrets. It requires
 `DATABASE_URL` and a 32-character `SHOPSTOPS_INTERNAL_API_TOKEN`; the shared token is an internal service
 credential, not end-user authentication. Keep the API behind an identity-aware
 gateway that authenticates client sessions and enforces roles, and do not ship
-the internal token to applications. The gateway must strip any incoming
-`X-ShopStops-Actor` value and inject the authenticated actor identity; driver
-route handlers trust this internal header for assignment checks.
+the internal token to applications. The gateway must strip incoming
+`X-ShopStops-Actor` and `X-ShopStops-Actor-Role` values, then inject both from
+the authenticated session. The API checks the required customer, driver,
+dispatch, merchant, or admin role before sensitive operations; database
+assignment and ownership checks remain authoritative. Do not expose the API
+directly to clients or treat identity headers as authentication.
+
+Migration `012_driver_fraud_monitor.sql` creates review-only alerts from driver
+GPS samples. A segment above 55 m/s creates a high-severity impossible-speed
+alert; at least three samples whose accumulated straight-line travel exceeds
+2.5 times planned route-leg distance plus 1 km creates a medium-severity route
+expansion alert. At most one alert of each type is created per route. These
+conservative heuristics are signals for human review, not proof of fraud; they
+do not affect driver assignment, route status, or earnings. Admins can list
+alerts with `GET /admin/driver-fraud-alerts` and mark them reviewed or dismissed
+with `PATCH /admin/driver-fraud-alerts/{alertId}`. Alert-resolution actor and
+time are retained for audit. The admin control room exposes this queue with
+status filtering and review/dismiss actions.
+
+The standalone Go `finance` package implements the supplied $7 standard driver
+base pay, $4.50 along-route bonus, zone-rate mileage cost, 15% mileage recovery
+equation, 2.9% plus $0.30 processing fee, $1.20 protection allocation, and
+5% merchant surcharge when unsubscribed. Callers must pass the zone rate in
+cents per mile and the distance to price. It validates invalid inputs and
+integer overflow. This is not yet wired into checkout creation or persisted
+invoices; the current checkout continues to use configured delivery and
+service fees. `NetPlatformMargin` is the value from the supplied formula, not
+a fully reconciled accounting margin, as it does not deduct every listed cost.
+
+Migration `014_weekly_payout_notifications.sql` adds admin-managed courier email
+profiles, immutable weekly earnings statements, and delivery-message attempt
+history. The separate `cmd/shopstops-payout-worker` snapshots completed unified
+route miles for completed UTC weeks, applying the finance package's
+standard $7 route base pay and the worker's configured cents-per-mile rate.
+Each run discovers periods with completed routes but no statement through the
+latest complete UTC week and processes up to 52 distinct weeks oldest-first;
+later runs continue a larger backlog, and a failure leaves later weeks available
+for retry. Unique driver/week statements and `FOR UPDATE SKIP LOCKED` message
+leases allow safe retries and multiple worker replicas. Email uses SMTP with required
+STARTTLS; failed messages retry with backoff up to eight attempts before an
+admin may requeue them. This is an earnings statement and email delivery
+workflow only: it does not move funds or confirm a bank/Stripe payout. A delivery
+may be duplicated if SMTP accepts it but the worker cannot persist success, so
+the message uses a stable Message-ID and reports at-least-once delivery.
+
+Admins configure a courier recipient with
+`PUT /admin/driver-payout-profiles/{driverRef}` and audit recent message state and
+append-only attempts through `GET /admin/notifications`. The admin dashboard
+refreshes this log every ten seconds and allows retrying failed messages.
+Recipient email addresses and raw SMTP errors are not exposed in the API. The
+worker requires `DATABASE_URL`, `SHOPSTOPS_DRIVER_MILEAGE_RATE_CENTS_PER_MILE`,
+`SHOPSTOPS_SMTP_ADDRESS`, `SHOPSTOPS_SMTP_HOST`, and `SHOPSTOPS_PAYOUT_FROM`;
+SMTP username/password are optional but must be configured together.
+
+Migration `015_driver_route_assignment.sql` adds the transactional
+`assign_unified_driver` operation. Dispatch/admin assignments are limited to
+routed, unstarted routes, serialize concurrent assignments per driver, reject a
+second active route, and emit one outbox audit event. Repeating the same route
+and driver assignment is idempotent.
+
+Migration `016_driver_eligibility.sql` adds the admin-managed driver directory.
+Driver references must match the identity subject supplied by the trusted
+gateway. Profiles remain pending until an administrator explicitly verifies and
+activates them; suspended and pending drivers cannot be newly assigned. Profile
+changes are audit events, and the database enforces eligibility at route
+assignment time. Migration `017_checkr_driver_screening.sql` adds the Checkr
+candidate/invitation/report lifecycle. Candidate contact details and raw reports
+are not persisted by ShopStops; the configured work location is retained for safe
+invitation retries. Administrators inspect reports with Checkr, record a separate
+screening decision, and then explicitly activate the profile. A new screening
+suspends dispatch eligibility until reviewed and reactivated. Provider
+results are never used to automatically approve a driver or take adverse action.
+Operators must configure Checkr credentials, package, production endpoint, work
+locations, and the legally required consent, dispute, and adverse-action process.
+
+Migration `018_route_optimization.sql` adds idempotent optimization jobs and
+transactional outbox events. The worker supports the current three-stop route
+shape only: it compares the existing pickup order with the two-pickup swap, using
+OSRM and stop coordinates without customer contact details. Its preview reports
+projected distance/duration and an estimated mileage-cost delta based on the
+operator-configured cents-per-mile rate. Dispatchers/admins must explicitly
+approve a preview; the database rechecks that the route remains routed,
+unassigned, and unchanged before atomically resequencing stops and replacing leg
+estimates. Expiring leases and idempotent job keys make retries safe. A stale
+preview cannot affect a route after assignment/start. Completed-route outcome
+metrics compare the applied projection to GPS-derived distance and stop-event
+duration, and are available only when both data sources are present; cost savings
+are estimates, not guaranteed profit.
 
 The OpenAPI contract describes subscription, refund, and webhook flows. The
-`apps/mobile` Expo client targets iOS and Android and exposes current shopper,
-driver, and merchant billing API flows; `apps/admin` provides the current
-full-refund operation. Both expect an external trusted identity gateway and
-Stripe publishable key configuration. The clients are API-backed MVP
-foundations, not complete consumer, driver, merchant, or admin products.
-Native identity, background location, admin search/zone/reporting controls,
-production routing, and
-real-time integrations remain unimplemented.
+`apps/mobile` Expo client targets iOS and Android and includes shopper delivery
+tracking and assigned-driver stop maps using a provider-neutral native map
+component. It fits route/stop geometry, displays fresh or stale driver location,
+and can open an external directions link for the active stop; it does not
+provide turn-by-turn navigation. iOS uses its platform map provider, while Android
+builds require a restricted `GOOGLE_MAPS_API_KEY` provided through Expo config.
+The shopper can enter a delivery address for on-device platform geocoding or use
+foreground GPS; only selected coordinates are sent to the API, not the typed
+address. The admin client provides the full-refund operation, driver-alert review
+queue, route assignment control, driver eligibility management, and Checkr
+screening initiation/review. Both clients
+expect the operator-configured OIDC gateway, which validates JWT signatures,
+issuer, audience, expiry, and mapped role claims before injecting verified
+identity headers. The repository does not select an identity provider or
+configure its issuer, audience, or role mapping; operators must supply those
+values. Native OIDC sign-in is not implemented. Checkr screening uses server-side
+credentials and a configured package; driver activation remains a separate,
+explicit administrator decision after reviewing the completed screening. The
+mobile client also requires Stripe publishable key configuration. The clients are
+API-backed MVP foundations, not complete consumer, driver, merchant, or admin
+products. Native identity, background location, admin search/zone/reporting
+controls, production routing, and real-time integrations remain unimplemented.
 
 For rollout, configure the initial Union Market corridor as the only enabled
 zone and cap onboarding operationally at 15 merchants and 30 screened drivers.
 Only expand to NoMa and Capitol Hill after operational review; shift scheduling,
-tax remittance reporting, geocoding, and production route-matrix credentials
-are not implemented in this database/API foundation.
+tax remittance reporting, server-side address validation/geocoding, and
+production route-matrix credentials are not implemented in this
+database/API foundation.
 
 ## Reliability, security, and operations
 

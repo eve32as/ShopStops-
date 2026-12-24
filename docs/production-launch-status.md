@@ -113,11 +113,12 @@
    load balancer, networking, logs, backups, secrets, and storage. Configure
    budget alerts; alerts do not stop billing.
 2. Publish the reviewed source and pass the actual release CI, including all
-   eleven migrations, SQL fixtures, concurrency checks, and image builds on a
+   eighteen migrations, SQL fixtures, concurrency checks, and image builds on a
    disposable PostGIS database. Do not use the disposable runner on production.
 3. Configure a real OIDC issuer/audience and verified customer/order ownership.
-   Checkout, payment, driver, and dispatch routes currently remain blocked at
-   the gateway pending identity binding; do not expose the backend directly.
+   Checkout, payment, driver, and dispatch-execution routes remain blocked at
+   the gateway. Route optimization is limited to verified dispatch/admin roles;
+   do not expose the backend directly.
 4. Rehearse production migrations with backup/restore evidence and use a
    separate, serialized migration process and least-privilege application role.
 5. Publish and verify the OSRM dataset and immutable container digests; test a

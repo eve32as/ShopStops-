@@ -29,7 +29,7 @@ export default defineConfig({
     transformIndexHtml: {
       order: 'post',
       // Vite injects its client even with hmr:false. Acceptance needs no socket.
-      handler: html => html.replace(/<script\b[^>]*src="\/@vite\/client"[^>]*><\/script>/g, ''),
+      handler: html => html.replace('<script type="module" src="/@vite/client"></script>', ''),
     },
     transform(code, id) {
       if (id.split('?')[0] !== local('./app/index.tsx')) return

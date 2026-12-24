@@ -8,6 +8,7 @@ import { adminConfiguration } from './config.ts'
 import { dollars } from './financeInputs'
 import { workspaceFromHash, workspaces } from './workspaces'
 import AdminOverview from './AdminOverview'
+import RouteOptimization from './RouteOptimization'
 
 const configuration = adminConfiguration(import.meta.env.VITE_API_URL, import.meta.env.DEV)
 
@@ -176,7 +177,7 @@ function App() {
             <p>Manual session entry is an operator workflow, not integrated SSO. Obtain a user access token from your approved identity provider. Never use a backend service token. Every action is authorized by the gateway.</p>
             <div className="finance-inputs">
               <label>Operator connection · public gateway URL<input aria-label="Operator connection · public gateway URL" autoCapitalize="none" autoComplete="url" placeholder="https://api.shopstops.example/v1" value={gatewayUrl} onChange={event => changeSession(event.target.value, sessionToken)} /><small>Use the public authenticated gateway, including its API prefix.</small></label>
-              <label>Admin session token<input aria-label="Admin session token" autoCapitalize="none" autoComplete="off" type="password" placeholder="Paste your user access token" value={sessionToken} onChange={event => changeSession(gatewayUrl, event.target.value)} /><small>Memory only. Changing credentials clears private records and cancels pending requests.</small></label>
+              <label>Operator session token<input aria-label="Operator session token" autoCapitalize="none" autoComplete="off" type="password" placeholder="Paste your user access token" value={sessionToken} onChange={event => changeSession(gatewayUrl, event.target.value)} /><small>Memory only. Use a token with the role required by the selected operation. Changing credentials clears private records and cancels pending requests.</small></label>
             </div>
             <button type="button" onClick={() => changeSession(gatewayUrl, '')}>Clear session and private records</button>
           </details>
@@ -285,6 +286,7 @@ function App() {
 
           <div hidden={workspace !== 'finance-planning'}><FinancePlanning key={`finance-${revision}`} gatewayUrl={gatewayUrl} sessionToken={sessionToken} /></div>
           <div hidden={workspace !== 'shopper-orders'}><ShopperOrders key={`shopper-${revision}`} gatewayUrl={gatewayUrl} sessionToken={sessionToken} /></div>
+          <div hidden={workspace !== 'route-optimization'}><RouteOptimization key={`route-optimization-${revision}`} gatewayUrl={gatewayUrl} sessionToken={sessionToken} /></div>
 
           <footer className="page-footer">
             <span>SHOPSTOPS ADMIN · INTERNAL WORKFLOW</span>

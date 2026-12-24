@@ -61,6 +61,18 @@ type fakeRepository struct {
 	checkoutReq          checkoutRequest
 	customerRef          string
 	checkoutKey          string
+	driverProfileStatus  string
+	messageLogs          []DeliveryMessageLog
+	messageLogsErr       error
+	messageStatus        string
+	messageLimit         int
+	retriedMessageID     string
+	retriedMessageActor  string
+	retryMessageErr      error
+	payoutProfileDriver  string
+	payoutProfileEmail   string
+	payoutProfileActor   string
+	payoutProfileErr     error
 }
 
 func (f *fakeRepository) PingContext(context.Context) error { return f.pingErr }
@@ -138,6 +150,28 @@ func (f *fakeRepository) RecordDriverStopEvent(
 ) (driverStopEventResponse, error) {
 	f.routeID, f.stopID, f.driverRef, f.stopEventReq = routeID, stopID, driverRef, request
 	return f.stopEvent, f.stopEventErr
+}
+
+func (f *fakeRepository) ListDeliveryMessageLogs(
+	_ context.Context, status string, limit int,
+) ([]DeliveryMessageLog, error) {
+	f.messageStatus, f.messageLimit = status, limit
+	return f.messageLogs, f.messageLogsErr
+}
+
+func (f *fakeRepository) RetryDeliveryMessage(
+	_ context.Context, messageID, actor string,
+) error {
+	f.retriedMessageID, f.retriedMessageActor = messageID, actor
+	return f.retryMessageErr
+}
+
+func (f *fakeRepository) UpsertDriverPayoutProfile(
+	_ context.Context, driverRef, email, actor string,
+) error {
+	f.payoutProfileDriver, f.payoutProfileEmail, f.payoutProfileActor =
+		driverRef, email, actor
+	return f.payoutProfileErr
 }
 
 func testServer() http.Handler {

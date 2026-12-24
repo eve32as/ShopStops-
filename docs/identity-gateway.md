@@ -48,7 +48,7 @@ With `SHOPSTOPS_OIDC_TRUSTED_CLAIMS=true`, these two fixed namespaced claims may
 consumed from the **verified** token:
 
 - `https://shopstops.example/claims/role`: a single string, exactly `customer`,
-  `merchant`, `admin`, or `driver`; missing means customer. Null, arrays, unknown
+  `merchant`, `admin`, `dispatch`, or `driver`; missing means customer. Null, arrays, unknown
   roles and malformed enabled claims fail closed.
 - `https://shopstops.example/claims/actor`: a printable non-whitespace ASCII
   identifier of at most 200 bytes for elevated identities. Merchant requires this
@@ -85,6 +85,10 @@ Origin/method/header combination; it never forwards service credentials.
 | GET, POST | `/merchant/subscription` | Merchant |
 | POST | `/merchant/subscription/setup-intent` | Merchant |
 | POST | `/admin/checkouts/{checkoutId}/refund` | Admin; platform-wide refund privilege, audited actor, not customer ownership |
+| POST | `/dispatch/routes/{routeId}/optimizations` | Dispatch or admin; queues an idempotent optimization preview |
+| GET | `/dispatch/routes/{routeId}/optimizations/{optimizationId}` | Dispatch or admin; reads the preview only |
+| POST | `/dispatch/routes/{routeId}/optimizations/{optimizationId}/approve` | Dispatch or admin; applies only an unchanged, eligible preview |
+| GET | `/dispatch/route-optimization-metrics` | Dispatch or admin; aggregate projected-versus-actual outcomes |
 | POST | `/checkouts` | **403: disabled conservatively** |
 | POST | `/checkouts/{checkoutId}/payment` | **403: disabled conservatively** |
 | GET | `/driver/routes/{routeId}` | **403: blocked until verified driver binding** |
