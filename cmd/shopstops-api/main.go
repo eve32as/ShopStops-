@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -12,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/eve32as/ShopStops-/internal/httpapi"
 )
@@ -57,11 +56,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	db, err := sql.Open("pgx", databaseURL)
+	config, err := databaseConfig(databaseURL, os.Getenv("SHOPSTOPS_ALLOW_INSECURE_LOCAL_DATABASE"))
 	if err != nil {
-		logger.Error("open database", "error", err)
+		logger.Error("invalid database configuration", "error", err)
 		os.Exit(1)
 	}
+	db := stdlib.OpenDB(*config)
 	defer db.Close()
 	db.SetMaxOpenConns(20)
 	db.SetMaxIdleConns(5)
@@ -70,7 +70,7 @@ func main() {
 	startupCtx, startupCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	if err := db.PingContext(startupCtx); err != nil {
 		startupCancel()
-		logger.Error("connect database", "error", err)
+		logger.Error("connect database failed (details suppressed)")
 		os.Exit(1)
 	}
 	startupCancel()
