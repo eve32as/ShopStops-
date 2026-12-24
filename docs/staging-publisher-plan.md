@@ -190,5 +190,6 @@ was not published or tested against RDS. A replacement image containing the
 bundle has not been published to ECR. AWS CA rotation requires an explicit
 reviewed bundle/checksum update; a changed bundle
 will fail the build rather than being silently trusted. These changes do not
-resolve the master-credential issue or establish a restore rehearsal. See the
-[database identity separation proposal](staging-database-identity-plan.md).
+resolve the master-credential issue or establish database-level restore
+validation. An approved PITR copy reached `available` but was not connected to
+or queried; see the [database identity separation proposal](staging-database-identity-plan.md).

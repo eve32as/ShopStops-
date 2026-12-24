@@ -128,6 +128,28 @@ negative cases with actual distinct logins before approving a grant matrix.
   billable Fargate task; obtain explicit approval before doing so. Apply requires
   separate approval after all migration gates are met.
 
+## Temporary PITR restore check — 2026-12-24
+
+With operator approval, a point-in-time restore of staging source
+`shopstops-staging` to its latest reported recovery time
+`2026-12-24T07:31:04Z` created a separate PostgreSQL 16.13 `db.t4g.micro` /
+20-GiB gp3 instance.
+RDS reported the restored copy `available`, encrypted, single-AZ and private.
+Unlike the source security group, the clone used a temporary group with no
+egress and PostgreSQL ingress only from the migration-task security group; no
+CIDR ingress was configured.
+
+This verifies the RDS control-plane PITR operation reached `available` for that
+recovery point. No PostgreSQL connection, credential use, catalog/ledger query,
+application check or migration ran, so it does **not** prove restored data
+integrity, login usability, schema state or migration readiness. The temporary
+clone's backup retention was set to zero; the clone was deleted without a final
+snapshot, and the temporary security group was removed. A subsequent AWS
+inventory found no matching clone, security group, DB snapshots or retained
+automated backup records. The source instance and its security group were left
+unchanged. This check is not a substitute for a reviewed database-level restore
+validation and upgrade rehearsal.
+
 References: [migration runner](production-migrations.md),
 [staging TLS and publisher status](staging-publisher-plan.md),
 [AWS RDS master user privileges](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/UsingWithRDS.MasterAccounts.html),
