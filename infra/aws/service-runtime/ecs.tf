@@ -8,7 +8,10 @@ resource "aws_ecs_cluster" "runtime" {
 
 locals {
   environment = {
-    api = { HTTP_ADDR = ":8080", OSRM_URL = "http://osrm.shopstops.internal:5001" }
+    api = merge(
+      { HTTP_ADDR = ":8080", OSRM_URL = "http://osrm.shopstops.internal:5001" },
+      var.use_us_east_1_rds_ca_bundle ? { PGSSLROOTCERT = "/etc/shopstops/rds-us-east-1-bundle.pem" } : {}
+    )
     gateway = {
       HTTP_ADDR                     = ":8080"
       SHOPSTOPS_BACKEND_URL         = "http://api.shopstops.internal:8080"

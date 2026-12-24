@@ -75,11 +75,46 @@ run "private_services_and_edge" {
     condition = (
       contains(jsondecode(aws_ecs_task_definition.service["gateway"].container_definitions)[0].environment, { name = "SHOPSTOPS_BACKEND_URL", value = "http://api.shopstops.internal:8080" }) &&
       contains(jsondecode(aws_ecs_task_definition.service["gateway"].container_definitions)[0].environment, { name = "SHOPSTOPS_OIDC_TRUSTED_CLAIMS", value = "false" }) &&
+      !contains([for item in jsondecode(aws_ecs_task_definition.service["api"].container_definitions)[0].environment : item.name], "PGSSLROOTCERT") &&
       length(jsondecode(aws_ecs_task_definition.service["api"].container_definitions)[0].secrets) == 2 &&
       length(jsondecode(aws_ecs_task_definition.service["gateway"].container_definitions)[0].secrets) == 1
     )
     error_message = "Exact gateway environment, default privilege, or secret injection changed."
   }
+}
+
+run "explicit_api_rds_ca_bundle" {
+  command = plan
+  variables { use_us_east_1_rds_ca_bundle = true }
+  assert {
+    condition = (
+      contains(jsondecode(aws_ecs_task_definition.service["api"].container_definitions)[0].environment, { name = "PGSSLROOTCERT", value = "/etc/shopstops/rds-us-east-1-bundle.pem" }) &&
+      alltrue([for service in ["gateway", "osrm", "admin"] : alltrue([
+        for container in jsondecode(aws_ecs_task_definition.service[service].container_definitions) :
+        !contains([for item in try(container.environment, []) : item.name], "PGSSLROOTCERT")
+      ])])
+    )
+    error_message = "The opt-in RDS root must be selected only for the API container."
+  }
+}
+
+run "reject_rds_ca_bundle_other_region" {
+  command = plan
+  variables {
+    aws_region                = "us-west-2"
+    use_us_east_1_rds_ca_bundle = true
+    database_url_secret_arn   = "arn:aws:secretsmanager:us-west-2:246813579024:secret:runtime/database-AbCd12"
+    internal_token_secret_arn = "arn:aws:secretsmanager:us-west-2:246813579024:secret:runtime/token-EfGh34"
+    certificate_arn           = "arn:aws:acm:us-west-2:246813579024:certificate/12345678-1234-1234-1234-123456789abc"
+    osrm_artifact_bucket      = "shopstops-staging-osrm-246813579024-us-west-2"
+    images = {
+      api     = "246813579024.dkr.ecr.us-west-2.amazonaws.com/shopstops/api@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+      gateway = "246813579024.dkr.ecr.us-west-2.amazonaws.com/shopstops/gateway@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+      admin   = "246813579024.dkr.ecr.us-west-2.amazonaws.com/shopstops/admin@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+      osrm    = "246813579024.dkr.ecr.us-west-2.amazonaws.com/shopstops/osrm@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+    }
+  }
+  expect_failures = [var.use_us_east_1_rds_ca_bundle]
 }
 
 run "optional_waf_disabled" {
