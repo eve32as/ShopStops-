@@ -1,11 +1,16 @@
 package migrations
 
 import (
+	"bytes"
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -186,6 +191,68 @@ func TestConnectionPolicy(t *testing.T) {
 		if c.ConnectTimeout < 5*time.Second || c.ConnectTimeout > 30*time.Second || c.RuntimeParams["options"] != "" || c.RuntimeParams["statement_timeout"] != "60000" || c.RuntimeParams["search_path"] != "public" {
 			t.Fatal("unbounded/inherited settings")
 		}
+	}
+}
+
+func TestStagingRootCertificateConfiguration(t *testing.T) {
+	for _, key := range []string{"PGSERVICE", "PGSERVICEFILE", "PGSSLMODE", "PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY", "PGHOST", "PGDATABASE", "PGUSER", "PGOPTIONS"} {
+		t.Setenv(key, "")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("system certificate bundle fixture is for Unix runners")
+	}
+	var rootPEM, rootSubject []byte
+	for _, path := range []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		for rest := data; len(rest) > 0; {
+			block, remaining := pem.Decode(rest)
+			if block == nil {
+				break
+			}
+			rest = remaining
+			cert, err := x509.ParseCertificate(block.Bytes)
+			if err == nil && cert.IsCA {
+				rootPEM = pem.EncodeToMemory(block)
+				rootSubject = cert.RawSubject
+				break
+			}
+		}
+		if len(rootPEM) != 0 {
+			break
+		}
+	}
+	if len(rootPEM) == 0 {
+		t.Skip("no system CA fixture available")
+	}
+	path := filepath.Join(t.TempDir(), "root.pem")
+	if err := os.WriteFile(path, rootPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PGSSLROOTCERT", path)
+	c, err := connectionConfig("postgres://u:secret@db.internal/shopstops?sslmode=verify-full", testOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TLSConfig == nil || c.TLSConfig.InsecureSkipVerify || c.TLSConfig.ServerName != "db.internal" || c.TLSConfig.RootCAs == nil {
+		t.Fatal("root certificate or hostname verification not configured")
+	}
+	subjects := c.TLSConfig.RootCAs.Subjects()
+	if len(subjects) != 1 || !bytes.Equal(subjects[0], rootSubject) {
+		t.Fatal("explicit root certificate was not loaded")
+	}
+	if _, err := connectionConfig("postgres://u:secret@db.internal/shopstops?sslmode=require", testOptions()); err == nil {
+		t.Fatal("accepted remote connection without hostname verification")
+	}
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+	if _, err := connectionConfig("postgres://u:secret@db.internal/shopstops?sslmode=verify-full&sslrootcert="+url.QueryEscape(missing), testOptions()); err == nil {
+		t.Fatal("DSN sslrootcert did not override PGSSLROOTCERT")
+	}
+	t.Setenv("PGSSLROOTCERT", missing)
+	if _, err := connectionConfig("postgres://u:secret@db.internal/shopstops?sslmode=verify-full", testOptions()); err == nil {
+		t.Fatal("accepted missing explicit CA bundle")
 	}
 }
 
