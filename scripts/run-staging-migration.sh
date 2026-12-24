@@ -6,12 +6,14 @@ export LC_ALL=C
 usage() {
   cat <<'EOF'
 Usage:
-  MIGRATION_IMAGE_URI=744135172317.dkr.ecr.us-east-1.amazonaws.com/shopstops-migrate@sha256:DIGEST bash scripts/run-staging-migration.sh plan
-  MIGRATION_IMAGE_URI=... bash scripts/run-staging-migration.sh apply --backup-reference TICKET --restore-test-reference RESTORE
+  MIGRATION_IMAGE_URI=... MIGRATION_DATABASE_URL_SECRET_ARN=... bash scripts/run-staging-migration.sh plan
+  MIGRATION_IMAGE_URI=... MIGRATION_DATABASE_URL_SECRET_ARN=... bash scripts/run-staging-migration.sh apply --backup-reference TICKET --restore-test-reference RESTORE
 
 Runs a GitHub-published immutable shopstops-migrate executable as a one-shot private ECS Fargate task.
 Plan reads the database without applying migrations, but registers an ECS task definition and runs a billable task.
 Apply requires explicit evidence labels and exact database name shopstops; labels do not verify backups or restores.
+The dedicated migration secret and its execution-role access must be provisioned and reviewed separately.
+The secret name alone does not establish its target, username, privileges or TLS settings.
 EOF
 }
 
@@ -42,6 +44,11 @@ AWS_REGION="${AWS_REGION:-us-east-1}"
 account_id='744135172317'
 cluster_name='shopstops-staging-migration'
 MIGRATION_IMAGE_URI="${MIGRATION_IMAGE_URI:-}"
+secret_arn="${MIGRATION_DATABASE_URL_SECRET_ARN:-}"
+
+[[ "$secret_arn" =~ ^arn:aws:secretsmanager:us-east-1:744135172317:secret:shopstops/staging/migration-database-url-[A-Za-z0-9]{6}$ ]] || {
+  echo 'Set MIGRATION_DATABASE_URL_SECRET_ARN to the separately reviewed staging migration database URL secret.' >&2; exit 2
+}
 
 [[ -n "$MIGRATION_IMAGE_URI" ]] || { echo 'Set MIGRATION_IMAGE_URI to the immutable GitHub/ECR migration image digest.' >&2; exit 2; }
 if [[ ! "$MIGRATION_IMAGE_URI" =~ @sha256:[0-9a-f]{64}$ ]]; then
@@ -62,14 +69,12 @@ repo_url="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prereq
 
 execution_role_arn="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -raw migration_execution_role_arn)"
 task_role_arn="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -raw migration_task_role_arn)"
-secret_arn="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -raw database_url_secret_arn)"
 log_group="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -raw migration_log_group_name)"
 security_group_id="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -raw migration_security_group_id)"
 private_subnet_ids="$(AWS_PROFILE="$AWS_PROFILE" terraform -chdir=infra/aws/staging-prerequisites output -json private_subnet_ids)"
 
 [[ "$execution_role_arn" == 'arn:aws:iam::744135172317:role/shopstops-staging-migration-execution' ]] || { echo 'Invalid migration execution role output.' >&2; exit 1; }
 [[ "$task_role_arn" == 'arn:aws:iam::744135172317:role/shopstops-staging-migration-task' ]] || { echo 'Invalid migration task role output.' >&2; exit 1; }
-[[ "$secret_arn" =~ ^arn:aws:secretsmanager:us-east-1:744135172317:secret:shopstops/staging/database-url-[A-Za-z0-9]{6}$ ]] || { echo 'Invalid database secret ARN output.' >&2; exit 1; }
 [[ "$log_group" == '/ecs/shopstops-staging-migration' ]] || { echo 'Invalid migration log group output.' >&2; exit 1; }
 [[ "$security_group_id" =~ ^sg-([a-f0-9]{8}|[a-f0-9]{17})$ ]] || { echo 'Invalid migration security group output.' >&2; exit 1; }
 subnets="$(python3 -c '
