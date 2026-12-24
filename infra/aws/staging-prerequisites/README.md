@@ -13,6 +13,7 @@ This isolated Terraform root provisions the staging-network and prerequisite res
 
 ## External gates
 
+- Use Terraform 1.11 or later; the mocked tests require plan-time overrides.
 - Supply expected AWS account ID explicitly.
 - Configure a separate encrypted/versioned S3 Terraform backend and native lockfile.
 - Use the dedicated state key `shopstops/staging-prerequisites/terraform.tfstate`; never initialize this root against the staging-images, service-runtime or legacy state.
