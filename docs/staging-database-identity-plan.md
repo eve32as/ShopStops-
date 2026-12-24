@@ -62,6 +62,33 @@ any staging changes. Production needs its own separate review.
    the API wiring independently. Do not point either role at a new secret until
    the associated identity, access policy and rotation process are verified.
 
+## Draft API access inventory — not a grant policy
+
+This source inventory is a starting point for the required privilege matrix,
+not an exhaustive dependency graph or a set of approved grants. The gateway
+route policy and backend queries must be reviewed together; route authorization
+is not a substitute for database privileges. The API uses a shared repository
+connection rather than a separate PostgreSQL role per HTTP actor.
+
+| Area | Direct repository access to review | Source |
+| --- | --- | --- |
+| Customer nearby and catalog | Reads `store_locations`, `merchants`, `merchant_storefront_visibility`, `catalog_items`; calls `nearby_subscribed_merchants`. | [Repository queries](../internal/httpapi/server.go) |
+| Customer order creation | Calls `create_customer_order`, then reads `orders`; inspect the function's nested operations and transaction behavior. | [Repository](../internal/httpapi/server.go), [order function](../db/migrations/006_catalog_orders.sql) |
+| Merchant catalog and billing | Reads merchants, stores, catalog, subscriptions and visibility; calls catalog and billing routines. Billing uses `FOR UPDATE`; inspect lock-related privileges and all nested writes. | [Catalog repository](../internal/httpapi/server.go), [billing repository](../internal/httpapi/lifecycle.go) |
+| Admin manual finance | Calls `record_finance_cost` and reads `finance_costs`. The disposable role rehearsal covers a limited insert and selected denials, not all admin workflows. | [Finance repository](../internal/httpapi/finance.go), [finance migration](../db/migrations/008_finance_costs.sql) |
+| Admin shopper | Calls `assign_shopper_task` and `complete_shopper_task`, and reads `shopper_task_records`. Review nested `shopper_order_context`, row locks, view semantics, writes, sequences and deferred triggers. | [Shopper repository](../internal/httpapi/shopper.go), [shopper migration](../db/migrations/010_shopper_completion.sql) |
+| Admin overview and refund status | Overview reads checkout, refund, finance and shopper records; refund status reads checkouts and refunds. | [Overview repository](../internal/httpapi/overview.go) |
+| Refunds, billing events and webhooks | Review refund, billing, dispute and transfer-reversal routines and direct queries or updates; webhook reachability and Stripe configuration need separate security review. | [Lifecycle repository](../internal/httpapi/lifecycle.go), [payment repository](../internal/httpapi/payments.go) |
+| Checkout, payment, driver and dispatch | Backend code contains database operations for these paths, but the current gateway marks those operations blocked. Do not treat this inventory as permission to enable them. | [Gateway policy](../internal/gateway/routes.go), [backend repository](../internal/httpapi/server.go) |
+
+For each approved operation, trace function bodies, triggers, views, row locks,
+sequences and any PostGIS calls to establish required privileges. PostgreSQL
+functions ordinarily run as invoker unless declared otherwise; views and
+extensions require their own ownership and privilege review. Check effective
+PUBLIC/default privileges and memberships rather than assuming an absent REVOKE
+means a particular table or sequence privilege exists. Rehearse positive and
+negative cases with actual distinct logins before approving a grant matrix.
+
 ## Evidence required before a live task
 
 - An operator-approved identity/grant matrix covering all 001–011 objects,
@@ -76,6 +103,10 @@ any staging changes. Production needs its own separate review.
   authentication, other API operations, a complete grant matrix, AWS RDS
   permissions or restoration. An approved complete rehearsal against a restored
   copy remains required; do not bypass no-adoption and ledger checks.
+- A local, not-yet-hosted-tested extension of this rehearsal uses separate
+  disposable PostgreSQL logins and checks rejection of an incorrect password.
+  It still does not test staging secrets, RDS, a complete API grant matrix or a
+  restored database; CI must pass before treating the extension as evidence.
 - Verified staging backup and independently documented restore rehearsal,
   actual target and effective roles/privileges, reviewed migration image and
   provenance, and a live `verify-full` TLS check. A backup setting or an
