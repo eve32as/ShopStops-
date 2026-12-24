@@ -192,8 +192,43 @@ jobs:
           SHOPSTOPS_MIGRATION_TEST_DSN: postgres://shopstops_ci:disposable-ci-only@127.0.0.1:5432/shopstops_ci?sslmode=disable
         run: go test ./internal/migrations -run '^TestPostgresIntegration$' -count=1 -v
 
+  migration-roles:
+    # Separate fresh service: the test creates cluster-wide disposable roles.
+    needs: [tests, sql]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgis:
+        image: postgis/postgis:16-3.5
+        env:
+          POSTGRES_USER: shopstops_ci
+          POSTGRES_PASSWORD: disposable-ci-only
+          POSTGRES_DB: shopstops_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U shopstops_ci -d shopstops_ci"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Disposable migration and limited API role rehearsal
+        env:
+          SHOPSTOPS_ROLE_REHEARSAL_CI: '1'
+          SHOPSTOPS_MIGRATION_TEST_DSN: postgres://shopstops_ci:disposable-ci-only@127.0.0.1:5432/shopstops_ci?sslmode=disable
+        run: |
+          set -euo pipefail
+          output="$(mktemp)"
+          trap 'rm -f "$output"' EXIT
+          go test ./internal/migrations -run '^TestDisposableRoleRehearsal$' -count=1 -v | tee "$output"
+          grep -Eq '^--- PASS: TestDisposableRoleRehearsal \(' "$output"
+
   build-images:
-    needs: [tests, terraform, sql, migrations]
+    needs: [tests, terraform, sql, migrations, migration-roles]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

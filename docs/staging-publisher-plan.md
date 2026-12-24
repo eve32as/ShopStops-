@@ -185,8 +185,10 @@ secret may change; verify its effective settings again before any live task.
 Local no-network configuration tests verified that the PostgreSQL driver loads
 an explicitly supplied root and preserves hostname verification; missing roots
 and weaker remote TLS modes fail. Mocked task tests verify the environment
-setting. CI is configured to check the file checksum in the built image. The
-new image has not yet been built, published, or tested against RDS. AWS CA
-rotation requires an explicit reviewed bundle/checksum update; a changed bundle
+setting. Hosted CI built the image and checked the file checksum; that CI image
+was not published or tested against RDS. A replacement image containing the
+bundle has not been published to ECR. AWS CA rotation requires an explicit
+reviewed bundle/checksum update; a changed bundle
 will fail the build rather than being silently trusted. These changes do not
-resolve the master-credential issue or establish a restore rehearsal.
+resolve the master-credential issue or establish a restore rehearsal. See the
+[database identity separation proposal](staging-database-identity-plan.md).
