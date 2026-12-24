@@ -30,8 +30,8 @@ This isolated Terraform root provisions the staging-network and prerequisite res
 The migration execution policy defaults to **no** database secret permission.
 `migration_database_url_secret_arn` may optionally specify the exact separately
 provisioned staging migration URL secret ARN; the runner's
-`MIGRATION_DATABASE_URL_SECRET_ARN` must match it, but the runner does not
-automatically compare the two. The shared master-URL secret is not granted to
+`MIGRATION_DATABASE_URL_SECRET_ARN` must match the Terraform output exactly.
+The shared master-URL secret is not granted to
 the migration execution role by the proposed policy. A secret
 name or ARN does not prove its contents, target, TLS settings or database grants.
 This root does not create the dedicated secret or PostgreSQL login. Before any
