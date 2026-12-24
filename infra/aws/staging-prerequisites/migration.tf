@@ -60,7 +60,7 @@ resource "aws_iam_role_policy" "migration_execution" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Effect   = "Allow"
         Action   = ["ecr:GetAuthorizationToken"]
@@ -73,15 +73,14 @@ resource "aws_iam_role_policy" "migration_execution" {
       },
       {
         Effect   = "Allow"
-        Action   = ["secretsmanager:GetSecretValue"]
-        Resource = aws_secretsmanager_secret.database_url.arn
-      },
-      {
-        Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
         Resource = "${aws_cloudwatch_log_group.migration.arn}:*"
       }
-    ]
+      ], var.migration_database_url_secret_arn == "" ? [] : [{
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = var.migration_database_url_secret_arn
+    }])
   })
 }
 
