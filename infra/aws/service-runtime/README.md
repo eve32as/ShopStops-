@@ -44,7 +44,11 @@ adds a checksum-pinned `us-east-1` RDS regional bundle at
 or automatically setting `PGSSLROOTCERT`. The task does not select the bundle
 automatically, and a DSN `sslrootcert` overrides `PGSSLROOTCERT`; independently
 review the secret and configure the appropriate region-specific root before
-deployment. The API currently does not enforce `verify-full` itself. The legacy
+deployment. The API validates verified TLS for every configured host/fallback
+at startup; the explicit local-development override accepts only literal
+loopback hosts and must never be enabled in deployed tasks. A local tunnel or
+proxy can forward a loopback connection elsewhere, so the override provides no
+remote server authentication. The legacy
 AWS scaffold constructs a URL using `sslmode=require` and is not approved for
 production; do not rely on it for hostname verification. A new image has not
 been published or tested against RDS. Merely choosing verify-full without the
