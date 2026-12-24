@@ -38,11 +38,17 @@ repository, bucket, publisher permission, IdP or domain record is created here.
 Public tasks are never used as a workaround: **all four services assign no public IP**.
 
 Supply `DATABASE_URL` with least-privilege application login and verified TLS
-(`sslmode=verify-full`, approved RDS hostname/root CA). The scratch image contains
-system CA certificates only; independently check whether the selected RDS chain
-is trusted, and bake a reviewed RDS CA bundle into a new immutable API image if
-needed. Merely choosing verify-full without the right trust material is not
-evidence of connectivity. Internal token must be securely generated 32–4096
+(`sslmode=verify-full`, approved RDS hostname/root CA). The proposed API image
+adds a checksum-pinned `us-east-1` RDS regional bundle at
+`/etc/shopstops/rds-us-east-1-bundle.pem` without changing the system CA store
+or automatically setting `PGSSLROOTCERT`. The task does not select the bundle
+automatically, and a DSN `sslrootcert` overrides `PGSSLROOTCERT`; independently
+review the secret and configure the appropriate region-specific root before
+deployment. The API currently does not enforce `verify-full` itself. The legacy
+AWS scaffold constructs a URL using `sslmode=require` and is not approved for
+production; do not rely on it for hostname verification. A new image has not
+been published or tested against RDS. Merely choosing verify-full without the
+right trust material is not evidence of connectivity. Internal token must be securely generated 32–4096
 printable non-whitespace ASCII characters, shared only by API/gateway; validate
 actual value privately and rotate both services together via new task starts.
 
