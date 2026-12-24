@@ -69,12 +69,13 @@ any staging changes. Production needs its own separate review.
   for ownership, membership, PUBLIC and default privileges.
 - A disposable PostgreSQL/PostGIS rehearsal using distinct admin, migration and
   API identities: fresh plan and apply, subsequent no-op plan, API integration
-  and negative privilege tests. A proposed CI-only rehearsal switches to
-  separate `NOLOGIN` roles and tests all migrations plus one finance operation
-  and selected denials. It does not test authentication, other API operations,
-  a complete grant matrix or AWS RDS permissions. It has not yet been run on a
-  real database. Repeat an approved complete rehearsal against a restored copy
-  when relevant; do not bypass the runner's no-adoption and ledger checks.
+  and negative privilege tests. On 2026-12-24, [CI run 51526960139](https://github.com/eve32as/ShopStops-/actions/runs/51526960139)
+  passed a limited rehearsal against a fresh disposable PostgreSQL/PostGIS
+  service. It switched to separate `NOLOGIN` roles and tested migrations 001–011,
+  one finance operation and selected privilege denials. This does not test
+  authentication, other API operations, a complete grant matrix, AWS RDS
+  permissions or restoration. An approved complete rehearsal against a restored
+  copy remains required; do not bypass no-adoption and ledger checks.
 - Verified staging backup and independently documented restore rehearsal,
   actual target and effective roles/privileges, reviewed migration image and
   provenance, and a live `verify-full` TLS check. A backup setting or an
