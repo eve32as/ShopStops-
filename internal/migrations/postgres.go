@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -225,3 +226,76 @@ const validLedger = `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_class c
  FROM pg_catalog.pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped)
  = 'version:integer:true,name:text:true,checksum:text:true,applied_at:timestamp with time zone:true,backup_reference:text:true,restore_test_reference:text:true'
  AND EXISTS (SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid=c.oid AND i.indisprimary AND i.indisvalid AND i.indkey::text='1'))`
+
+// Bootstrap creates the dedicated migration login and enables PostGIS using
+// an operator/admin URL. It requires a separately supplied migration URL only
+// to copy the reviewed username, database and password. It never logs secrets.
+func Bootstrap(ctx context.Context, adminDSN, migrationDSN string, timeout time.Duration) error {
+	if adminDSN == "" || migrationDSN == "" {
+		return errors.New("bootstrap requires DATABASE_URL and MIGRATION_DATABASE_URL")
+	}
+	admin, err := pgx.ParseConfig(adminDSN)
+	if err != nil {
+		return errors.New("invalid bootstrap configuration (details suppressed)")
+	}
+	migration, err := pgx.ParseConfig(migrationDSN)
+	if err != nil {
+		return errors.New("invalid migration secret configuration (details suppressed)")
+	}
+	if admin.TLSConfig == nil || admin.TLSConfig.InsecureSkipVerify || admin.TLSConfig.ServerName == "" {
+		return errors.New("bootstrap requires sslmode=verify-full")
+	}
+	if migration.TLSConfig == nil || migration.TLSConfig.InsecureSkipVerify || migration.TLSConfig.ServerName == "" {
+		return errors.New("migration secret requires sslmode=verify-full")
+	}
+	if admin.Database != "shopstops" || migration.Database != "shopstops" || migration.User != "shopstops_migrate" {
+		return errors.New("bootstrap requires exact shopstops database and shopstops_migrate login")
+	}
+	if migration.Password == "" {
+		return errors.New("migration password is missing")
+	}
+	password := strings.ReplaceAll(migration.Password, "'", "''")
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	admin.RuntimeParams = map[string]string{
+		"application_name":  "shopstops-migration-bootstrap",
+		"search_path":       "public",
+		"statement_timeout": strconv.FormatInt(timeout.Milliseconds(), 10),
+	}
+	admin.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+	db := stdlib.OpenDB(*admin)
+	defer db.Close()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return errors.New("cannot connect to bootstrap database (details suppressed)")
+	}
+	defer conn.Close()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return errors.New("cannot begin bootstrap transaction")
+	}
+	defer tx.Rollback()
+	var exists bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'shopstops_migrate')").Scan(&exists); err != nil {
+		return errors.New("cannot inspect migration role")
+	}
+	statements := []string{"CREATE EXTENSION IF NOT EXISTS postgis"}
+	if !exists {
+		statements = append(statements, "CREATE ROLE shopstops_migrate LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+password+"'")
+	}
+	statements = append(statements,
+		"ALTER ROLE shopstops_migrate NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+password+"'",
+		"GRANT CONNECT ON DATABASE shopstops TO shopstops_migrate",
+		"GRANT USAGE, CREATE ON SCHEMA public TO shopstops_migrate",
+		"ALTER ROLE shopstops_migrate SET search_path = public",
+	)
+	for _, statement := range statements {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return errors.New("bootstrap statement failed (details suppressed)")
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return errors.New("cannot commit bootstrap transaction")
+	}
+	return nil
+}

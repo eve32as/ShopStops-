@@ -31,6 +31,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, out, st
 	f.StringVar(&o.BackupReference, "backup-reference", "", "non-secret operator evidence label; NOT verified by this tool")
 	f.StringVar(&o.RestoreTestReference, "restore-test-reference", "", "non-secret restore rehearsal label; NOT verified by this tool")
 	f.BoolVar(&o.AllowLocalTest, "allow-local-test", false, "ONLY local disposable shopstops_ci database/user; permits disabled TLS")
+	bootstrap := false
+	f.BoolVar(&bootstrap, "bootstrap-migration-role", false, "one-shot private operator bootstrap; never use for normal migration execution")
 	f.DurationVar(&o.Timeout, "timeout", 15*time.Minute, "whole-run execution deadline, 1s..2h (default 15m)")
 	if err := f.Parse(args); err != nil {
 		if err == flag.ErrHelp {
@@ -45,6 +47,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, out, st
 	if f.NArg() != 0 {
 		fmt.Fprintln(stderr, "unexpected positional arguments (values suppressed)")
 		return 1
+	}
+	if bootstrap {
+		if err := migrations.Bootstrap(ctx, getenv("DATABASE_URL"), getenv("MIGRATION_DATABASE_URL"), o.Timeout); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintln(out, "bootstrap: migration role and PostGIS prerequisites reviewed for application")
+		return 0
 	}
 	result, err := migrations.Run(ctx, getenv("DATABASE_URL"), o)
 	if err != nil {
