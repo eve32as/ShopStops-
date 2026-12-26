@@ -1,9 +1,10 @@
 # Staging database identity separation — design for review
 
 This is a proposal, not authorization to create roles, change secrets, connect
-to RDS or run a task. No database state, grants or role memberships were read
-for this review. A database operator must approve a concrete, tested plan before
-any staging changes. Production needs its own separate review.
+to RDS or run a task. No PostgreSQL connection, database catalog, SQL grants or
+database role membership was inspected. A database operator must approve a
+concrete, tested plan before any staging changes. Production needs its own
+separate review.
 
 ## Observed configuration and limits
 
@@ -22,6 +23,14 @@ any staging changes. Production needs its own separate review.
   policy grants access only to the shared secret, not the new migration secret;
   creating the latter alone does not grant the task permission to retrieve it.
   The new secret and exact IAM change need separate review and authorization.
+- A read-only AWS IAM policy inspection on 2026-12-24 confirmed the live migration
+  execution role still has `secretsmanager:GetSecretValue` access to the shared
+  `database-url` secret. A metadata-only Secrets Manager lookup and name-filtered
+  list found no `migration-database-url` secret. No secret value was read. The
+  merged Terraform code and fail-closed runner do not retroactively change the
+  live role or provision the new secret. As a result, the current runner cannot
+  yet be used successfully: there is no verified dedicated secret, and the live
+  execution policy does not grant one.
 - The migration task role and execution role have different purposes: the ECS
   agent uses the execution role for image, secret and log access, while the
   task role is attached to the container. The checked-in task role has no
