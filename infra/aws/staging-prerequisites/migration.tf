@@ -75,12 +75,13 @@ resource "aws_iam_role_policy" "migration_execution" {
         Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
         Resource = "${aws_cloudwatch_log_group.migration.arn}:*"
-      }
-      ], var.migration_database_url_secret_arn == "" ? [] : [{
+      },
+      {
         Effect   = "Allow"
         Action   = ["secretsmanager:GetSecretValue"]
-        Resource = var.migration_database_url_secret_arn
-    }])
+        Resource = aws_secretsmanager_secret.migration_database_url.arn
+      }
+    ])
   })
 }
 

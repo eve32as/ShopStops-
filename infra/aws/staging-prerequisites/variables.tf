@@ -52,20 +52,6 @@ variable "db_username" {
   default = "shopstops_app"
 }
 
-variable "migration_database_url_secret_arn" {
-  type        = string
-  default     = ""
-  description = "Optional exact ARN of an independently provisioned and reviewed migration URL secret; empty grants no database secret access."
-
-  validation {
-    condition = var.migration_database_url_secret_arn == "" || (
-      var.expected_aws_account_id == "744135172317" &&
-      can(regex("^arn:aws:secretsmanager:us-east-1:744135172317:secret:shopstops/staging/migration-database-url-[A-Za-z0-9]{6}$", var.migration_database_url_secret_arn))
-    )
-    error_message = "Use the exact separately reviewed staging migration secret ARN in account 744135172317, or leave empty."
-  }
-}
-
 variable "availability_zones" {
   type    = list(string)
   default = ["us-east-1a", "us-east-1b"]
@@ -83,5 +69,16 @@ variable "osrm_dataset_version" {
   validation {
     condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$", var.osrm_dataset_version))
     error_message = "Use a 1-64 character immutable OSRM dataset version."
+  }
+}
+
+variable "migration_database_username" {
+  type        = string
+  default     = "shopstops_migrate"
+  description = "Dedicated PostgreSQL login for staging migrations."
+
+  validation {
+    condition     = var.migration_database_username == "shopstops_migrate"
+    error_message = "Use the reviewed dedicated migration login name shopstops_migrate."
   }
 }
