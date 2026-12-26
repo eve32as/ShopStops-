@@ -1,5 +1,20 @@
 # Production launch status — 2026-11-15
 
+## Current update — 2026-12-26
+
+- A read-only AWS IAM and Secrets Manager check on 2026-12-26 found the live
+  `shopstops-staging-migration-execution` role still grants
+  `secretsmanager:GetSecretValue` on the shared `shopstops/staging/database-url`
+  secret. No dedicated `migration-database-url` secret was listed. No secret
+  values or database credentials were read, and no AWS resources were changed.
+- The migration runner now fails closed unless a dedicated migration secret ARN
+  exactly matches the Terraform policy input. This code safeguard is merged, but
+  the live IAM policy, dedicated secret and PostgreSQL migration identity have
+  not been provisioned or applied. Database credentials, effective grants, RDS
+  TLS, backups and a restore rehearsal remain unresolved staging gates.
+- No ECS migration task, migration apply, image publication or production
+  deployment occurred during this update. Production launch remains blocked.
+
 ## Current update — 2026-12-23
 
 - The operator selected AWS account `744135172317` for production and reports
