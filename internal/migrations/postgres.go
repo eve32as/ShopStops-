@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -279,19 +280,39 @@ func Bootstrap(ctx context.Context, adminDSN, migrationDSN string, timeout time.
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'shopstops_migrate')").Scan(&exists); err != nil {
 		return errors.New("cannot inspect migration role")
 	}
-	statements := []string{"CREATE EXTENSION IF NOT EXISTS postgis"}
+	statements := []struct {
+		name string
+		sql  string
+	}{
+		{name: "postgis-extension", sql: "CREATE EXTENSION IF NOT EXISTS postgis"},
+	}
 	if !exists {
-		statements = append(statements, "CREATE ROLE shopstops_migrate LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+password+"'")
+		statements = append(statements, struct {
+			name string
+			sql  string
+		}{name: "create-migration-role", sql: "CREATE ROLE shopstops_migrate LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '" + password + "'"})
 	}
 	statements = append(statements,
-		"ALTER ROLE shopstops_migrate NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+password+"'",
-		"GRANT CONNECT ON DATABASE shopstops TO shopstops_migrate",
-		"GRANT USAGE, CREATE ON SCHEMA public TO shopstops_migrate",
-		"ALTER ROLE shopstops_migrate SET search_path = public",
+		struct {
+			name string
+			sql  string
+		}{name: "alter-migration-role", sql: "ALTER ROLE shopstops_migrate NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '" + password + "'"},
+		struct {
+			name string
+			sql  string
+		}{name: "database-connect", sql: "GRANT CONNECT ON DATABASE shopstops TO shopstops_migrate"},
+		struct {
+			name string
+			sql  string
+		}{name: "schema-privileges", sql: "GRANT USAGE, CREATE ON SCHEMA public TO shopstops_migrate"},
+		struct {
+			name string
+			sql  string
+		}{name: "migration-search-path", sql: "ALTER ROLE shopstops_migrate SET search_path = public"},
 	)
 	for _, statement := range statements {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			return errors.New("bootstrap statement failed (details suppressed)")
+		if _, err := tx.ExecContext(ctx, statement.sql); err != nil {
+			return fmt.Errorf("bootstrap stage failed: %s", statement.name)
 		}
 	}
 	if err := tx.Commit(); err != nil {
