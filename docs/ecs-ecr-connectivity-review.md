@@ -21,7 +21,12 @@ the staging VPC CIDR on TCP 443.
 The migration task security group permits:
 
 - TCP 5432 only to the staging RDS security group.
-- TCP 443 only to the VPC endpoint security group.
+- TCP 443 to the VPC endpoint security group.
+- TCP 443 to `0.0.0.0/0` as a NAT/ECR fallback for private image pulls.
+
+The HTTPS fallback is required for DKR/S3/ECR resolution paths that may use
+public AWS service IPs instead of an interface endpoint. It must not be paired
+with a public IP or public ECS task subnet.
 
 A saved Terraform plan with live refresh disabled found no infrastructure drift.
 The migration security group and endpoint resources match the checked-in configuration.
