@@ -63,6 +63,7 @@ jobs:
           bash tests/production-readiness/test-production-readiness.sh
           bash tests/sql-integration/test-sql-integration.sh
           bash tests/staging-migration/test-staging-migration.sh
+          bash tests/ecs-ecr-smoke/test-prepare-ecs-ecr-smoke.sh
           bash tests/live-services/test-live-services.sh
 
   frontend-acceptance:
