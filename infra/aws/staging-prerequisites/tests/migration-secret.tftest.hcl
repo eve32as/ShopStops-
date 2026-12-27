@@ -61,7 +61,7 @@ run "migration_https_fallback" {
   assert {
     condition = length([
       for rule in aws_security_group.migration.egress : rule
-      if rule.from_port == 443 && rule.to_port == 443 && rule.cidr_blocks != null && contains(rule.cidr_blocks, "0.0.0.0/0")
+      if rule.from_port == 443 && rule.to_port == 443 && (rule.cidr_blocks == null ? false : contains(rule.cidr_blocks, "0.0.0.0/0"))
     ]) == 1
     error_message = "The migration task SG must allow HTTPS fallback for ECR image pulls."
   }
