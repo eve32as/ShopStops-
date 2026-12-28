@@ -219,3 +219,23 @@ variable "waf_requests_per_five_minutes" {
     error_message = "Use a reviewed integer IP rate limit of at least 100 requests per five minutes."
   }
 }
+
+variable "create_public_dns_record" {
+  type        = bool
+  default     = false
+  description = "Create an ALB A-alias in an existing approved hosted zone only after DNS ownership and certificate review."
+}
+
+variable "route53_zone_id" {
+  type        = string
+  default     = ""
+  description = "Existing same-account Route 53 hosted zone ID used only when create_public_dns_record is true."
+
+  validation {
+    condition = (
+      !var.create_public_dns_record && var.route53_zone_id == "" ||
+      var.create_public_dns_record && can(regex("^Z[A-Z0-9]{1,63}$", var.route53_zone_id))
+    )
+    error_message = "Leave the hosted-zone ID empty by default; opt-in requires an existing zone ID."
+  }
+}

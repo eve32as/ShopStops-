@@ -248,3 +248,10 @@ remain unresolved; this root is isolated deployment wiring, not production readi
 - Disposable Terraform data/provider caches were removed; the reviewed lockfile
   remains. No AWS API/resource change, real smoke call, container build, database
   integration, commit or push occurred. CI itself has not run here.
+
+DNS is opt-in: set `create_public_dns_record=true` and supply an existing
+`route53_zone_id` only after domain ownership, certificate coverage, public ALB
+readiness and DNS approval. The resource creates exactly one IPv4 A-alias to the
+ALB and does not create or validate a hosted zone. Default behavior creates no
+DNS record. Verify DNS/certificate/TLS and edge security independently. Outputs
+describe intended URLs, never successful or ready endpoints.

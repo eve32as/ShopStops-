@@ -114,3 +114,16 @@ resource "aws_wafv2_web_acl_association" "rate" {
   resource_arn = aws_lb.public.arn
   web_acl_arn  = aws_wafv2_web_acl.rate[0].arn
 }
+
+resource "aws_route53_record" "public_alias" {
+  count   = var.create_public_dns_record ? 1 : 0
+  zone_id = var.route53_zone_id
+  name    = var.domain
+  type    = "A"
+
+  alias {
+    name                   = aws_lb.public.dns_name
+    zone_id                = aws_lb.public.zone_id
+    evaluate_target_health = false
+  }
+}

@@ -101,12 +101,12 @@ run "explicit_api_rds_ca_bundle" {
 run "reject_rds_ca_bundle_other_region" {
   command = plan
   variables {
-    aws_region                = "us-west-2"
+    aws_region                  = "us-west-2"
     use_us_east_1_rds_ca_bundle = true
-    database_url_secret_arn   = "arn:aws:secretsmanager:us-west-2:246813579024:secret:runtime/database-AbCd12"
-    internal_token_secret_arn = "arn:aws:secretsmanager:us-west-2:246813579024:secret:runtime/token-EfGh34"
-    certificate_arn           = "arn:aws:acm:us-west-2:246813579024:certificate/12345678-1234-1234-1234-123456789abc"
-    osrm_artifact_bucket      = "shopstops-staging-osrm-246813579024-us-west-2"
+    database_url_secret_arn     = "arn:aws:secretsmanager:us-west-2:246813579024:secret:runtime/database-AbCd12"
+    internal_token_secret_arn   = "arn:aws:secretsmanager:us-west-2:246813579024:secret:runtime/token-EfGh34"
+    certificate_arn             = "arn:aws:acm:us-west-2:246813579024:certificate/12345678-1234-1234-1234-123456789abc"
+    osrm_artifact_bucket        = "shopstops-staging-osrm-246813579024-us-west-2"
     images = {
       api     = "246813579024.dkr.ecr.us-west-2.amazonaws.com/shopstops/api@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
       gateway = "246813579024.dkr.ecr.us-west-2.amazonaws.com/shopstops/gateway@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
@@ -179,4 +179,41 @@ run "reject_tagged_image" {
     }
   }
   expect_failures = [var.images]
+}
+
+run "public_dns_default_disabled" {
+  command = plan
+  assert {
+    condition     = length(aws_route53_record.public_alias) == 0
+    error_message = "Public DNS must remain disabled by default."
+  }
+}
+
+run "public_dns_explicit_opt_in" {
+  command = plan
+  variables {
+    create_public_dns_record = true
+    route53_zone_id          = "Z1234567890ABC"
+  }
+  assert {
+    condition = (
+      length(aws_route53_record.public_alias) == 1 &&
+      aws_route53_record.public_alias[0].name == var.domain &&
+      aws_route53_record.public_alias[0].type == "A" &&
+      aws_route53_record.public_alias[0].zone_id == var.route53_zone_id
+    )
+    error_message = "Explicit public DNS must create exactly one A-alias for the approved domain."
+  }
+}
+
+run "reject_dns_opt_in_without_zone" {
+  command = plan
+  variables { create_public_dns_record = true }
+  expect_failures = [var.route53_zone_id]
+}
+
+run "reject_dns_disabled_with_zone" {
+  command = plan
+  variables { route53_zone_id = "Z1234567890ABC" }
+  expect_failures = [var.route53_zone_id]
 }
