@@ -29,15 +29,28 @@ jobs:
           persist-credentials: false
 
       - name: Require latest main push CI for this exact commit to succeed
+        id: ci
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          result="$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
-            -f head_sha="$GITHUB_SHA" -f branch=main -f event=push -f per_page=100 --paginate --slurp |
-            jq -r --arg sha "$GITHUB_SHA" -f scripts/check-runtime-publisher-ci.jq)"
+          runs="$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f branch=main -f event=push -f per_page=100 --paginate --slurp)"
+          result="$(jq -r --arg sha "$GITHUB_SHA" -f scripts/check-runtime-publisher-ci.jq <<< "$runs")"
           [[ "$result" == true ]] || { echo 'Latest main push CI is not successful for this exact commit.' >&2; exit 1; }
+          ci_run_id="$(jq -r '[.[].workflow_runs[]] | sort_by(.created_at, .id) | last | .id' <<< "$runs")"
+          ci_run_attempt="$(jq -r '[.[].workflow_runs[]] | sort_by(.created_at, .id) | last | .run_attempt' <<< "$runs")"
+          [[ "$ci_run_id" =~ ^[0-9]+$ && "$ci_run_attempt" =~ ^[0-9]+$ ]] || { echo 'Invalid CI run identity.' >&2; exit 1; }
+          printf 'run_id=%s\nrun_attempt=%s\n' "$ci_run_id" "$ci_run_attempt" >> "$GITHUB_OUTPUT"
+
+      - name: Download exact CI-tested runtime images
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: shopstops-runtime-images-${{ steps.ci.outputs.run_id }}-${{ steps.ci.outputs.run_attempt }}
+          path: ${{ runner.temp }}/staging-runtime-images
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.ci.outputs.run_id }}
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -64,4 +77,7 @@ jobs:
         shell: bash
         env:
           STAGING_RUNTIME_PUBLISH_APPROVED: ${{ inputs.confirm_publish }}
+          CI_ARTIFACT_DIR: ${{ runner.temp }}/staging-runtime-images
+          CI_BUILD_RUN_ID: ${{ steps.ci.outputs.run_id }}
+          CI_BUILD_RUN_ATTEMPT: ${{ steps.ci.outputs.run_attempt }}
         run: bash scripts/publish-staging-runtime-images.sh

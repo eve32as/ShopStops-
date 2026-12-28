@@ -33,7 +33,7 @@ run "exact_trust_and_runtime_repositories" {
         "arn:aws:ecr:us-east-1:744135172317:repository/shopstops-osrm",
       ]) &&
       toset(jsondecode(aws_iam_role_policy.publisher.policy).Statement[1].Action) == toset([
-        "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
+        "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
         "ecr:CompleteLayerUpload", "ecr:PutImage", "ecr:DescribeImages", "ecr:DescribeRepositories",
       ])
     )

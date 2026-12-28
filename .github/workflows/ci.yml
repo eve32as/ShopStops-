@@ -232,7 +232,7 @@ jobs:
   build-images:
     needs: [tests, terraform, sql, migrations, migration-roles]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -293,3 +293,26 @@ jobs:
           grep -qi '^X-Frame-Options: DENY' /tmp/headers.txt
           grep -qi '^Content-Security-Policy:' /tmp/headers.txt
           grep -qi '^Cache-Control: no-store' /tmp/headers.txt
+      - name: Save tested staging runtime images for publication review
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          artifact_dir="$RUNNER_TEMP/staging-runtime-images"
+          mkdir -p "$artifact_dir"
+          docker save -o "$artifact_dir/runtime-images.tar" shopstops-api:ci shopstops-gateway:ci shopstops-admin:ci shopstops-osrm:ci
+          archive_sha="$(sha256sum "$artifact_dir/runtime-images.tar" | cut -d' ' -f1)"
+          jq -n --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg archive "$archive_sha" \
+            --arg api "$(docker image inspect --format '{{.Id}}' shopstops-api:ci)" \
+            --arg gateway "$(docker image inspect --format '{{.Id}}' shopstops-gateway:ci)" \
+            --arg admin "$(docker image inspect --format '{{.Id}}' shopstops-admin:ci)" \
+            --arg osrm "$(docker image inspect --format '{{.Id}}' shopstops-osrm:ci)" \
+            '{source_sha:$sha,run_id:$run,run_attempt:$attempt,archive_sha256:$archive,images:{api:$api,gateway:$gateway,admin:$admin,osrm:$osrm}}' > "$artifact_dir/metadata.json"
+      - name: Upload tested staging runtime images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: shopstops-runtime-images-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staging-runtime-images/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 1

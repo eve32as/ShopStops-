@@ -45,7 +45,7 @@ resource "aws_iam_role_policy" "publisher" {
         Sid    = "RuntimeRepositoriesOnly"
         Effect = "Allow"
         Action = [
-          "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload",
+          "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:InitiateLayerUpload",
           "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage",
           "ecr:DescribeImages", "ecr:DescribeRepositories",
         ]

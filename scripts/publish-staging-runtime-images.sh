@@ -9,7 +9,9 @@ die() { printf '%s\n' "$1" >&2; exit 1; }
    "${GITHUB_REPOSITORY:-}" == eve32as/ShopStops- && "${GITHUB_REF:-}" == refs/heads/main &&
    "${STAGING_RUNTIME_PUBLISH_APPROVED:-}" == true ]] || die 'Manual main-branch staging publication approval is required.'
 [[ "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ && "${GITHUB_RUN_ID:-}" =~ ^[0-9]+$ &&
-   "${GITHUB_RUN_ATTEMPT:-}" =~ ^[0-9]+$ && -n "${GITHUB_WORKSPACE:-}" ]] || die 'Invalid workflow identity.'
+  "${GITHUB_RUN_ATTEMPT:-}" =~ ^[0-9]+$ && "${CI_BUILD_RUN_ID:-}" =~ ^[0-9]+$ &&
+  "${CI_BUILD_RUN_ATTEMPT:-}" =~ ^[0-9]+$ && -n "${GITHUB_WORKSPACE:-}" &&
+  -n "${CI_ARTIFACT_DIR:-}" ]] || die 'Invalid workflow identity or CI artifact.'
 cd "$GITHUB_WORKSPACE"
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || die 'Checked-out commit differs from the approved workflow commit.'
 
@@ -36,16 +38,31 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Build and validate every image before the first remote push.
+archive="$CI_ARTIFACT_DIR/runtime-images.tar"
+metadata="$CI_ARTIFACT_DIR/metadata.json"
+[[ -f "$archive" && ! -L "$archive" && -s "$archive" && -f "$metadata" && ! -L "$metadata" ]] || die 'CI image artifact is missing or unsafe.'
+jq -e --arg sha "$GITHUB_SHA" --arg run "$CI_BUILD_RUN_ID" --arg attempt "$CI_BUILD_RUN_ATTEMPT" '
+  .source_sha == $sha and .run_id == $run and .run_attempt == $attempt and
+  (.archive_sha256 | type == "string" and test("^[0-9a-f]{64}$")) and
+  (.images | type == "object" and (keys == ["admin", "api", "gateway", "osrm"]) and
+    all(.[]; type == "string" and test("^sha256:[0-9a-f]{64}$")))
+' "$metadata" >/dev/null || die 'CI image artifact metadata does not match the reviewed run.'
+expected_archive_sha="$(jq -r '.archive_sha256' "$metadata")"
+actual_archive_sha="$(sha256sum "$archive" | cut -d' ' -f1)"
+[[ "$actual_archive_sha" == "$expected_archive_sha" ]] || die 'CI image archive checksum mismatch.'
+docker load --input "$archive"
+
+# Validate and tag the exact CI-built images before the first remote push.
 for service in "${services[@]}"; do
-  dockerfile="docker/${service}/Dockerfile"
-  [[ "$service" != osrm ]] || dockerfile='docker/osrm-runtime/Dockerfile'
+  source_image="shopstops-${service}:ci"
   image="$registry/shopstops-${service}:$tag"
-  docker build --pull --platform linux/amd64 --file "$dockerfile" --tag "$image" .
+  expected_id="$(jq -r --arg service "$service" '.images[$service]' "$metadata")"
+  [[ "$(docker image inspect --format '{{.Id}}' "$source_image")" == "$expected_id" ]] || die "CI image ID mismatch for $service."
   expected_user='10001:10001'
   [[ "$service" != admin ]] || expected_user='101:101'
-  [[ "$(docker image inspect --format '{{.Config.User}}' "$image")" == "$expected_user" ]] || die "Unexpected user for $service image."
-  [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" == linux/amd64 ]] || die "Unexpected platform for $service image."
+  [[ "$(docker image inspect --format '{{.Config.User}}' "$source_image")" == "$expected_user" ]] || die "Unexpected user for $service image."
+  [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$source_image")" == linux/amd64 ]] || die "Unexpected platform for $service image."
+  docker tag "$source_image" "$image"
 done
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,size=16m "$registry/shopstops-admin:$tag" -t
 for service in api gateway; do

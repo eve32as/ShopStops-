@@ -9,7 +9,7 @@ import { dollars } from './financeInputs'
 import { workspaceFromHash, workspaces } from './workspaces'
 import AdminOverview from './AdminOverview'
 
-const configuration = adminConfiguration(import.meta.env.VITE_API_URL, import.meta.env.DEV)
+const configuration = adminConfiguration(import.meta.env.VITE_API_URL, import.meta.env.DEV, window.location.origin)
 
 type RefundResult = {
   refundId: string
