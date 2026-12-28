@@ -170,6 +170,12 @@ Both release checks require a non-placeholder public HTTPS gateway. They scan
 public-prefixed environment values for common Stripe secret patterns without
 printing values. This is not a general secret scanner. Never place service
 tokens, OIDC client secrets or Stripe secret keys in any frontend environment.
+The checks load the selected app's production environment files in this order:
+`.env.production.local`, `.env.production`, `.env.local`, then `.env`.
+Existing shell variables take precedence. Public values must be literal, without
+environment-variable references, to avoid validating different values from a
+bundler. Keep local files out of version control and use the same production
+environment for the check and build.
 The host check is syntactic, not a DNS/public-routing or TLS reachability test;
 operators must approve the actual endpoint, DNS and CORS policy separately.
 
