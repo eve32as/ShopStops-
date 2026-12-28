@@ -34,7 +34,7 @@ run "exact_trust_and_runtime_repositories" {
       ]) &&
       toset(jsondecode(aws_iam_role_policy.publisher.policy).Statement[1].Action) == toset([
         "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
-        "ecr:CompleteLayerUpload", "ecr:PutImage", "ecr:DescribeImages",
+        "ecr:CompleteLayerUpload", "ecr:PutImage", "ecr:DescribeImages", "ecr:DescribeRepositories",
       ])
     )
     error_message = "Only ECR login and the four existing runtime repository upload/describe actions are allowed."
