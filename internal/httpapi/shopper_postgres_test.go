@@ -24,19 +24,19 @@ func TestShopperPostgresIntegration(t *testing.T) {
  ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second); defer cancel()
  var order,store string
  err=db.QueryRowContext(ctx,`WITH zone AS (
- INSERT INTO delivery_zones(name,boundary) VALUES ('shopper Go fixture zone',ST_Multi(ST_MakeEnvelope(-77.05,38.85,-76.95,38.95,4326))) RETURNING id
+ INSERT INTO delivery_zones(name,boundary) VALUES ('shopper Go fixture zone',ST_Multi(ST_MakeEnvelope(-75.05,38.85,-74.95,38.95,4326))) RETURNING id
  ), merchant AS (
  INSERT INTO merchants(name,merchant_type,stripe_account_id) VALUES ('shopper Go fixture','restaurant','acct_shopper_go_fixture') RETURNING id
  ), store AS (
- INSERT INTO store_locations(name,address,location,merchant_id) SELECT 'shopper Go fixture','fixture',ST_SetSRID(ST_MakePoint(-76.99,38.91),4326)::geography,id FROM merchant RETURNING id
+ INSERT INTO store_locations(name,address,location,merchant_id) SELECT 'shopper Go fixture','fixture',ST_SetSRID(ST_MakePoint(-74.99,38.91),4326)::geography,id FROM merchant RETURNING id
  ), customer_order AS (
  INSERT INTO orders(customer_ref,store_location_id,delivery_zone_id,dropoff_location,delivery_window_start,delivery_window_end,volume_liters,item_subtotal_cents)
- SELECT 'shopper-go-customer',store.id,zone.id,ST_SetSRID(ST_MakePoint(-76.98,38.91),4326)::geography,'2026-11-15T12:00:00Z','2026-11-15T14:00:00Z',1,1200 FROM store CROSS JOIN zone RETURNING id,store_location_id
+ SELECT 'shopper-go-customer',store.id,zone.id,ST_SetSRID(ST_MakePoint(-74.98,38.91),4326)::geography,'2026-11-15T12:00:00Z','2026-11-15T14:00:00Z',1,1200 FROM store CROSS JOIN zone RETURNING id,store_location_id
  ) SELECT id,store_location_id FROM customer_order`).Scan(&order,&store)
  if err!=nil { t.Fatal(err) }
  p:=NewPostgresRepository(db,311,89)
  start:=time.Date(2026,11,15,12,0,0,0,time.UTC)
- checkout,err:=p.CreateCheckout(ctx,checkoutRequest{AnchorStoreLocationID:store,OrderIDs:[]string{order},Dropoff:geoPoint{Latitude:38.91,Longitude:-76.98},DeliveryWindowStart:start,DeliveryWindowEnd:start.Add(2*time.Hour)},"shopper-go-customer","shopper-go-checkout")
+ checkout,err:=p.CreateCheckout(ctx,checkoutRequest{AnchorStoreLocationID:store,OrderIDs:[]string{order},Dropoff:geoPoint{Latitude:38.91,Longitude:-74.98},DeliveryWindowStart:start,DeliveryWindowEnd:start.Add(2*time.Hour)},"shopper-go-customer","shopper-go-checkout")
  if err!=nil { t.Fatal(err) }
  if err=p.RecordPaymentIntent(ctx,checkout.ID,"pi_shopper_go_fixture",int64(checkout.TotalCents),"requires_payment_method"); err!=nil { t.Fatal(err) }
  key:="a1111111-1111-4111-8111-111111111111"
