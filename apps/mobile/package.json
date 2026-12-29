@@ -15,7 +15,10 @@
     "react-native": "0.88.1"
   },
   "overrides": {
-    "uuid": "^11.1.1"
+    "uuid": "^11.1.1",
+    "@expo/fingerprint": {
+      "minimatch": "^11.0.31"
+    }
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
