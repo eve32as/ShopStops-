@@ -57,6 +57,9 @@ export async function requestJSON<T>(url: URL, token: string, options: RequestOp
     if (response.redirected) throw new ApiError('Gateway redirects are not permitted.', 'response')
     if (!response.ok) {
       const status = response.status
+      if (status === 401 && !controller.signal.aborted && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('shopstops:unauthorized', { detail: token }))
+      }
       // Never display arbitrary upstream error bodies, tokens or stack traces.
       const [kind, message]: [ErrorKind, string] = status === 401
         ? ['unauthorized', 'Your session expired or was rejected. Clear the session and sign in again.']

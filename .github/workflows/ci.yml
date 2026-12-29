@@ -88,6 +88,9 @@ jobs:
       - name: Run isolated simulated frontend journeys (no live services or secrets)
         working-directory: apps/admin
         run: npm run test:acceptance
+      - name: Simulated admin OIDC sign-in acceptance
+        working-directory: apps/admin
+        run: npm run test:oidc
       - name: Install locked mobile dependencies without scripts (no native build)
         working-directory: apps/mobile
         run: npm ci --ignore-scripts --no-audit --no-fund

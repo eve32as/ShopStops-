@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { gatewayURL, requestJSON } from './transport.ts'
+import { useRequestSession } from './useRequestSession'
 
 type Overview = {
   kind: string
@@ -10,29 +11,35 @@ type Overview = {
   shopperTasks: { assigned: number; verifiedCompleted: number; pendingReviewEarnings: number }
 }
 
-export default function AdminOverview({ gatewayUrl, sessionToken }: { gatewayUrl: string; sessionToken: string }) {
+export default function AdminOverview({ gatewayUrl, sessionToken, autoLoad = false }: { gatewayUrl: string; sessionToken: string; autoLoad?: boolean }) {
   const [overview, setOverview] = useState<Overview | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const { session } = useRequestSession(gatewayUrl, sessionToken)
 
   const load = useCallback(async () => {
+    const scope = session.begin()
+    if (!scope) return
     setLoading(true); setError('')
     try {
       const url = gatewayURL(gatewayUrl, import.meta.env.DEV)
       url.pathname = `${url.pathname.replace(/\/+$/, '')}/admin/overview`
       if (!sessionToken.trim()) throw new Error('Add the admin session token to load live aggregate counts.')
-      setOverview(await requestJSON<Overview>(url, sessionToken, { method: 'GET', redirect: 'error' }))
+      const result = await requestJSON<Overview>(url, sessionToken, { method: 'GET', redirect: 'error', signal: scope.signal })
+      scope.assertCurrent()
+      setOverview(result)
     } catch (err) {
+      if (scope.signal.aborted) return
       setOverview(null)
       setError(err instanceof Error ? err.message : 'Overview could not be loaded.')
-    } finally { setLoading(false) }
-  }, [gatewayUrl, sessionToken])
+    } finally { session.finish(scope); if (!scope.signal.aborted) setLoading(false) }
+  }, [gatewayUrl, sessionToken, session])
 
   useEffect(() => {
-    if (!sessionToken.trim()) return
+    if (!autoLoad || !sessionToken.trim()) return
     const timer = window.setTimeout(() => { void load() }, 0)
     return () => window.clearTimeout(timer)
-  }, [sessionToken, load])
+  }, [sessionToken, load, autoLoad])
 
   return <>
     <div className="notice">{sessionToken.trim() ? 'Live authorized aggregate counts. These are record counts, not verified revenue or payable worker totals.' : 'No live operational KPIs are loaded. Enter an admin session token to request aggregate counts.'}</div>

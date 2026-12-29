@@ -6,7 +6,7 @@
 - **Mobile:** Customer Browse → Cart → Checkout → Status, driver route/progress/GPS controls, and merchant catalog/billing flows.
 - **Last historical browser evidence — 2026-11-17:** 11 admin browser acceptance tests, 33 admin helper tests, and 30 mobile helper tests passed, plus admin lint/build/typechecking.
 - **Verified 2026-11-21:** Mobile rendered acceptance passed 16/16 and the admin rendered acceptance suite passed 12/12 using installed Chrome. Mobile helper/transport tests passed 47/47 and TypeScript checks passed.
-- **Still unfinished:** Real sign-in/token refresh, live backend/payment end-to-end verification, and iOS/Android device testing. Customer live tracking/history is not implemented.
+- **Still unfinished:** Real-provider sign-in verification/token-refresh policy, live backend/payment end-to-end verification, and iOS/Android device testing. Customer live tracking/history is not implemented.
 
 See [repeatable frontend acceptance evidence](frontend-acceptance.md) and the verification commands below.
 
@@ -71,7 +71,8 @@ remain required before launch.
 - Admin opens on a purpose-led overview, not a refund form. Hash navigation and
   active links agree, including direct links and browser history. Inactive panels
   stay mounted so drafts survive navigation; credential changes still abort and
-  remount private panels. Operator connection is one shared disclosure, not SSO.
+  remount private panels. Operator connection is one shared disclosure; OIDC is
+  available only with reviewed provider configuration.
 - Finance shows uncalculated/estimated summary cards first. All 29 assumptions
   remain available in four logical disclosures, with detailed rounding policy and
   cost breakdown separately expandable. Results are forecasts, never actual income
@@ -129,7 +130,7 @@ migration edits, backend/cloud changes, commits or pushes were performed.
   for unchanged retries. Stop events retain the event ID and timestamp. Editing
   an uncertain mutation requires reconciliation first; a different key is not a
   way to bypass a conflict. No new backend idempotency contract was invented.
-- Operator sessions are manual and memory-only, not an OIDC login substitute.
+- Unconfigured operator sessions are manual and memory-only, not an OIDC login substitute.
   Clearing/changing tokens or gateways aborts old scopes and clears private
   panels, actor results, drafts and retry keys. Remount keys are numeric revisions,
   never tokens. Neither app persists or logs session tokens.
@@ -156,9 +157,52 @@ available for CI's unconfigured static artifact; it is **not** release approval.
 Manual gateway entry remains supported, but every production operation rejects
 HTTP and local/private literal endpoints. An invalid configured URL shows a
 friendly screen instead of silently falling back.
-The packaged admin image restricts browser connections to its own origin. Route
+The unconfigured packaged admin image restricts browser connections to its own origin. Route
 the gateway under the same HTTPS origin (for example `/v1`); cross-origin
 gateway URLs are blocked by its Content Security Policy.
+
+### Admin OIDC sign-in
+
+The admin supports authorization code + PKCE with state and nonce validation.
+Set `VITE_OIDC_CONFIG` to a JSON object containing **only public, reviewed values**:
+`issuer`, `clientId`, `audience`, `scope`, `authorizationEndpoint`, `tokenEndpoint`.
+All three URLs must be exact public HTTPS URLs without credentials, query,
+fragment, wildcard or non-canonical spelling. `scope` must include `openid` and
+must not include `offline_access`. The audience must match the gateway's
+`SHOPSTOPS_OIDC_AUDIENCE`; the issuer must match `SHOPSTOPS_OIDC_ISSUER`.
+The client must be a public browser client (no client secret), supporting S256,
+the `audience`/`resource` API request parameters, CORS token exchange from the
+admin origin, and signed JWT API access tokens. Explicit authorization/token
+endpoints avoid discovery advertising unreviewed origins. Approve these
+endpoints with the provider operator; token exchange must not redirect.
+
+Register exactly `https://<approved-admin-host>/oidc/callback` as the redirect
+URI. Serve the gateway at `/v1` on that same admin origin. OIDC pins this API
+address and disables manual endpoint/token editing. Browser identity claims
+never grant privileges: the gateway still verifies each API access token and
+enforces its role policy. Elevated-claim provisioning is a separate approval.
+
+For a container build pass the public JSON as
+`docker build --file docker/admin/Dockerfile --build-arg VITE_OIDC_CONFIG="$VITE_OIDC_CONFIG" .`.
+The build derives the CSP allowlist from the exact token endpoint origin;
+authorization redirects do not need `connect-src` access. No broad HTTPS or
+wildcard sources are added. An omitted config retains manual-token entry and
+the original same-origin CSP; invalid container config fails the build.
+Standalone Vite hosting must supply the same CSP as the packaged image.
+Never place credentials in build arguments, JSON, frontend env or URLs.
+
+Only temporary login transaction state/PKCE verifier is stored in sessionStorage,
+for up to five minutes. Tokens stay in memory; no automatic refresh or persistent
+refresh token is used. Expiry, API rejection and sign out clear the app session,
+private records and outstanding requests. Reload requires sign-in again.
+Sign out is local only: it does **not** terminate the provider's SSO session or
+revoke previously issued tokens. Configure short lifetimes and provider-side
+revocation according to your operational policy.
+
+`npm run test:oidc` covers a synthetic provider, not a live account. Actual
+provider configuration, immutable admin-role provisioning, real-provider
+sign-in and deployed DNS/TLS/CORS checks remain release gates. This flow does
+not enable blocked checkout/payment/driver/dispatch routes or approve release.
 
 Mobile requires `EXPO_PUBLIC_API_URL` and
 `EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY` for release. Run `npm run check:release`

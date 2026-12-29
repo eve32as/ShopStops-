@@ -6,7 +6,7 @@
   "scripts": {
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "test:acceptance": "playwright test",
-    "test:release": "npm test && npm run lint && npm run build && npm run test:acceptance",
+    "test:release": "npm test && npm run lint && npm run build && npm run test:acceptance && npm run test:oidc",
     "check:release": "node --experimental-strip-types ../../scripts/check-frontend-release.mjs admin",
     "build:release": "npm run check:release && npm run build",
     "dev": "vite",
@@ -14,9 +14,11 @@
     "lint": "oxlint",
     "test:finance": "node --experimental-strip-types --test tests/finance.test.mjs",
     "test:shopper": "node --experimental-strip-types --test tests/shopper.test.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:oidc": "playwright test --config playwright.oidc.config.mjs"
   },
   "dependencies": {
+    "oidc-client-ts": "3.5.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

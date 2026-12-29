@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { gatewayURL, requestJSON } from './transport.ts'
 import { useRequestSession } from './useRequestSession'
 import './App.css'
@@ -8,6 +8,7 @@ import { adminConfiguration } from './config.ts'
 import { dollars } from './financeInputs'
 import { workspaceFromHash, workspaces } from './workspaces'
 import AdminOverview from './AdminOverview'
+import type { AdminLogin, LoginSession } from './oidc.ts'
 
 const configuration = adminConfiguration(import.meta.env.VITE_API_URL, import.meta.env.DEV)
 
@@ -22,7 +23,9 @@ function newIdempotencyKey() {
   return globalThis.crypto?.randomUUID?.() ?? `admin-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
-function App() {
+function App({ login = null, initialSession, loginError = '' }: {
+  login?: AdminLogin | null; initialSession?: LoginSession; loginError?: string
+}) {
   const [workspace, setWorkspace] = useState(() => workspaceFromHash(location.hash))
   useEffect(() => {
     function navigate() { setWorkspace(workspaceFromHash(location.hash)) }
@@ -30,8 +33,11 @@ function App() {
     return () => window.removeEventListener('hashchange', navigate)
   }, [])
   const currentWorkspace = workspaces.find(item => item.id === workspace)!
-  const [gatewayUrl, setGatewayUrl] = useState(configuration.baseUrl)
-  const [sessionToken, setSessionToken] = useState('')
+  const [gatewayUrl, setGatewayUrl] = useState(login ? `${location.origin}/v1` : configuration.baseUrl)
+  const [sessionToken, setSessionToken] = useState(initialSession?.token ?? '')
+  const [expiresAt, setExpiresAt] = useState(initialSession?.expiresAt)
+  const [signingIn, setSigningIn] = useState(false)
+  const [signInError, setSignInError] = useState(loginError)
   const [checkoutId, setCheckoutId] = useState('')
   const [reason, setReason] = useState('requested_by_customer')
   const [idempotencyKey, setIdempotencyKey] = useState('')
@@ -42,10 +48,40 @@ function App() {
   const [refundHistory, setRefundHistory] = useState<{ kind: string; checkoutId: string; refunds: { id: string; stripeRefundId: string | null; status: string; amountCents: number; reason: string; attemptedAt: string; updatedAt: string }[] } | null>(null)
   const { session } = useRequestSession(gatewayUrl, sessionToken)
 
-  function changeSession(url: string, token: string) {
+  const changeSession = useCallback((url: string, token: string) => {
+    login?.clear()
     session.close()
+    setExpiresAt(undefined); setSigningIn(false)
     setGatewayUrl(url); setSessionToken(token); setRevision(value => value + 1)
     setRefund(null); setRefundHistory(null); setError(''); setCheckoutId(''); setReason('requested_by_customer'); setIdempotencyKey(''); setLoading(false)
+  }, [login, session, setCheckoutId, setReason, setIdempotencyKey])
+
+  useEffect(() => {
+    if (!expiresAt) return
+    const timer = window.setTimeout(() => {
+      changeSession(gatewayUrl, '')
+      setSignInError('Your session expired. Sign in again.')
+    }, Math.max(0, expiresAt - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [expiresAt, gatewayUrl, changeSession])
+
+  useEffect(() => {
+    if (!login || !sessionToken) return
+    function rejected(event: Event) {
+      if ((event as CustomEvent<string>).detail !== sessionToken) return
+      changeSession(gatewayUrl, '')
+      setSignInError('Your session was rejected. Sign in again.')
+    }
+    window.addEventListener('shopstops:unauthorized', rejected)
+    return () => window.removeEventListener('shopstops:unauthorized', rejected)
+  }, [login, gatewayUrl, sessionToken, changeSession])
+
+  async function signIn() {
+    if (!login || signingIn) return
+    changeSession(gatewayUrl, '')
+    setSigningIn(true); setSignInError('')
+    try { await login.start() }
+    catch { setSigningIn(false); setSignInError('Sign-in could not start. Try again.') }
   }
 
   async function submitRefund(event: FormEvent<HTMLFormElement>) {
@@ -130,7 +166,7 @@ function App() {
     } finally { session.finish(scope); if (!scope.signal.aborted) setLoading(false) }
   }
 
-  if (configuration.error) return <main className="shell"><div className="alert alert-error" role="alert">{configuration.error}</div></main>
+  if (!login && configuration.error) return <main className="shell"><div className="alert alert-error" role="alert">{configuration.error}</div></main>
 
   return (
     <main className="shell">
@@ -168,15 +204,18 @@ function App() {
           </div>
 
           <section hidden={workspace !== 'overview'} aria-label="Workspace overview">
-            <AdminOverview gatewayUrl={gatewayUrl} sessionToken={sessionToken} />
+            <AdminOverview key={`overview-${revision}`} gatewayUrl={gatewayUrl} sessionToken={sessionToken} autoLoad={!!login} />
           </section>
 
           <details className="panel operator-settings">
             <summary>Operator connection · {sessionToken ? 'Session entered, access not verified' : 'Setup required'}</summary>
-            <p>Manual session entry is an operator workflow, not integrated SSO. Obtain a user access token from your approved identity provider. Never use a backend service token. Every action is authorized by the gateway.</p>
+            <p>{login ? 'Sign in with the configured identity provider. Sign out clears this app, not the provider’s SSO session. Every action is authorized by the gateway.' : 'Manual session entry is an operator workflow, not integrated SSO. Obtain a user access token from your approved identity provider. Never use a backend service token. Every action is authorized by the gateway.'}</p>
+            {signInError && <div className="alert alert-error" role="alert">{signInError}</div>}
+            {login && <button type="button" disabled={signingIn} onClick={() => void signIn()}>{signingIn ? 'Redirecting…' : 'Sign in with identity provider'}</button>}
+            <button type="button" onClick={() => { changeSession(gatewayUrl, ''); setSignInError('') }}>Sign out / clear session</button>
             <div className="finance-inputs">
-              <label>Operator connection · public gateway URL<input aria-label="Operator connection · public gateway URL" autoCapitalize="none" autoComplete="url" placeholder="https://api.shopstops.example/v1" value={gatewayUrl} onChange={event => changeSession(event.target.value, sessionToken)} /><small>The packaged admin image requires a gateway on the same origin, including its API prefix.</small></label>
-              <label>Admin session token<input aria-label="Admin session token" autoCapitalize="none" autoComplete="off" type="password" placeholder="Paste your user access token" value={sessionToken} onChange={event => changeSession(gatewayUrl, event.target.value)} /><small>Memory only. Changing credentials clears private records and cancels pending requests.</small></label>
+              <label>Operator connection · public gateway URL<input aria-label="Operator connection · public gateway URL" autoCapitalize="none" autoComplete="url" placeholder="https://api.shopstops.example/v1" disabled={!!login} value={gatewayUrl} onChange={event => changeSession(event.target.value, '')} /><small>The packaged admin image requires a gateway on the same origin, including its API prefix. Sign-in pins the gateway to /v1.</small></label>
+              <label>Admin session token<input aria-label="Admin session token" autoCapitalize="none" autoComplete="off" type="password" placeholder="Paste your user access token" disabled={!!login} value={login ? '' : sessionToken} onChange={event => changeSession(gatewayUrl, event.target.value)} /><small>Memory only. Changing credentials clears private records and cancels pending requests.</small></label>
             </div>
             <button type="button" onClick={() => changeSession(gatewayUrl, '')}>Clear session and private records</button>
           </details>
