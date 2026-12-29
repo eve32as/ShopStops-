@@ -175,7 +175,7 @@ function App() {
             <summary>Operator connection · {sessionToken ? 'Session entered, access not verified' : 'Setup required'}</summary>
             <p>Manual session entry is an operator workflow, not integrated SSO. Obtain a user access token from your approved identity provider. Never use a backend service token. Every action is authorized by the gateway.</p>
             <div className="finance-inputs">
-              <label>Operator connection · public gateway URL<input aria-label="Operator connection · public gateway URL" autoCapitalize="none" autoComplete="url" placeholder="https://api.shopstops.example/v1" value={gatewayUrl} onChange={event => changeSession(event.target.value, sessionToken)} /><small>Use the public authenticated gateway, including its API prefix.</small></label>
+              <label>Operator connection · public gateway URL<input aria-label="Operator connection · public gateway URL" autoCapitalize="none" autoComplete="url" placeholder="https://api.shopstops.example/v1" value={gatewayUrl} onChange={event => changeSession(event.target.value, sessionToken)} /><small>The packaged admin image requires a gateway on the same origin, including its API prefix.</small></label>
               <label>Admin session token<input aria-label="Admin session token" autoCapitalize="none" autoComplete="off" type="password" placeholder="Paste your user access token" value={sessionToken} onChange={event => changeSession(gatewayUrl, event.target.value)} /><small>Memory only. Changing credentials clears private records and cancels pending requests.</small></label>
             </div>
             <button type="button" onClick={() => changeSession(gatewayUrl, '')}>Clear session and private records</button>

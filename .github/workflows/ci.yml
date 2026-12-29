@@ -222,5 +222,5 @@ jobs:
           test "$(curl --silent --show-error -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/assets/missing.js)" = 404
           grep -qi '^X-Content-Type-Options: nosniff' /tmp/headers.txt
           grep -qi '^X-Frame-Options: DENY' /tmp/headers.txt
-          grep -qi '^Content-Security-Policy:' /tmp/headers.txt
+          tr -d '\r' < /tmp/headers.txt | grep -Fxi "Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
           grep -qi '^Cache-Control: no-store' /tmp/headers.txt

@@ -59,9 +59,9 @@ access. Never bake datasets or credentials into any image. Runtime execution
 and filesystem constraints still need real container/ECS validation.
 
 TLS/HSTS belong at the approved HTTPS edge, not this HTTP-only nginx listener.
-CSP currently permits HTTPS connections because the UI accepts a gateway URL;
-restrict `connect-src` to approved identity/API origins and implement a trusted
-login/configuration flow before release. Gateway CORS must allow only approved
+CSP restricts connections to the admin origin; route the gateway under that
+same HTTPS origin and implement a trusted login/configuration flow before
+release. Gateway CORS must allow only approved
 admin origins/headers/methods. Never give the admin/mobile client the shared
 internal API token or Stripe/AWS secrets.
 

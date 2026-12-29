@@ -156,6 +156,9 @@ available for CI's unconfigured static artifact; it is **not** release approval.
 Manual gateway entry remains supported, but every production operation rejects
 HTTP and local/private literal endpoints. An invalid configured URL shows a
 friendly screen instead of silently falling back.
+The packaged admin image restricts browser connections to its own origin. Route
+the gateway under the same HTTPS origin (for example `/v1`); cross-origin
+gateway URLs are blocked by its Content Security Policy.
 
 Mobile requires `EXPO_PUBLIC_API_URL` and
 `EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY` for release. Run `npm run check:release`
