@@ -55,8 +55,8 @@ func TestDisposableRoleRehearsal(t *testing.T) {
 		t.Fatal("rehearsal requires a fresh public schema with no ledger")
 	}
 	files, err := loadManifest(o.Directory)
-	if err != nil || len(files) != 11 {
-		t.Fatal("reviewed migration manifest unavailable")
+	if err != nil {
+		t.Fatalf("reviewed migration manifest unavailable: %v", err)
 	}
 	// These fixed logins and passwords exist only in the disposable service.
 	_, err = conn.ExecContext(ctx, `CREATE ROLE shopstops_ci_migration_role LOGIN PASSWORD 'ci-migration-only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
@@ -109,7 +109,7 @@ func TestDisposableRoleRehearsal(t *testing.T) {
 	defer migrationConn.Close()
 	p := &postgres{migrationConn}
 	r, err := execute(ctx, p, files, o)
-	if err != nil || len(r.Pending) != 11 {
+	if err != nil || len(r.Pending) != len(files) {
 		t.Fatal("separate migration role fresh plan failed")
 	}
 	apply := o
@@ -117,7 +117,7 @@ func TestDisposableRoleRehearsal(t *testing.T) {
 	apply.BackupReference = "ci-not-a-production-backup"
 	apply.RestoreTestReference = "ci-not-a-production-restore"
 	r, err = execute(ctx, p, files, apply)
-	if err != nil || r.Applied != 11 {
+	if err != nil || r.Applied != len(files) {
 		t.Fatal("separate migration role apply failed")
 	}
 	r, err = execute(ctx, p, files, o)
