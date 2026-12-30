@@ -71,3 +71,14 @@ variable "osrm_dataset_version" {
     error_message = "Use a 1-64 character immutable OSRM dataset version."
   }
 }
+
+variable "migration_database_username" {
+  type        = string
+  default     = "shopstops_migrate"
+  description = "Dedicated PostgreSQL login for staging migrations."
+
+  validation {
+    condition     = var.migration_database_username == "shopstops_migrate"
+    error_message = "Use the reviewed dedicated migration login name shopstops_migrate."
+  }
+}

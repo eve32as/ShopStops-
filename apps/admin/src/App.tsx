@@ -10,7 +10,7 @@ import { workspaceFromHash, workspaces } from './workspaces'
 import AdminOverview from './AdminOverview'
 import RouteOptimization from './RouteOptimization'
 
-const configuration = adminConfiguration(import.meta.env.VITE_API_URL, import.meta.env.DEV)
+const configuration = adminConfiguration(import.meta.env.VITE_API_URL, import.meta.env.DEV, window.location.origin)
 
 type RefundResult = {
   refundId: string

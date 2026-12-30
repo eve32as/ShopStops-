@@ -19,22 +19,23 @@ defaults:
 
 # Ordinary fork PRs run unprivileged tests. No pull_request_target, secrets,
 # id-token permission, registry login, publishing, Terraform plan/apply or deploy.
-# Action tag -> SHA mappings verified with official git ls-remote on 2026-11-14.
+# Action tag -> SHA mappings verified with official git ls-remote on 2026-12-24.
 jobs:
   tests:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.12' # Same supported builder, >= go.mod 1.25.0
           cache: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.16.0'
+          package-manager-cache: false
       - run: go test ./...
       - run: go vet ./...
       - name: Admin clean install, lint and production build
@@ -62,6 +63,8 @@ jobs:
           bash tests/production-readiness/test-production-readiness.sh
           bash tests/sql-integration/test-sql-integration.sh
           bash tests/staging-migration/test-staging-migration.sh
+          bash tests/ecs-ecr-smoke/test-prepare-ecs-ecr-smoke.sh
+          bash tests/runtime-image-publisher/test-publisher.sh
           bash tests/live-services/test-live-services.sh
 
   frontend-acceptance:
@@ -74,12 +77,13 @@ jobs:
     env:
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.16.0'
+          package-manager-cache: false
       - name: Install locked admin test dependencies without scripts
         working-directory: apps/admin
         run: npm ci --ignore-scripts --no-audit --no-fund
@@ -102,14 +106,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [infra/aws/staging-images, infra/aws/osrm-runtime, infra/aws/service-runtime, infra/aws/migration-publisher]
+        module: [infra/aws/staging-images, infra/aws/osrm-runtime, infra/aws/service-runtime, infra/aws/migration-publisher, infra/aws/runtime-image-publisher, infra/aws/staging-prerequisites]
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
-          terraform_version: '1.10.5'
+          terraform_version: '1.11.4'
           terraform_wrapper: false
       - name: Isolated module formatting and provider validation (no backend)
         working-directory: ${{ matrix.module }}
@@ -140,7 +144,7 @@ jobs:
       PGPASSWORD: disposable-ci-only
       PGDATABASE: shopstops_ci
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: PostgreSQL client
@@ -148,7 +152,7 @@ jobs:
           sudo -n apt-get update
           sudo -n apt-get install -y --no-install-recommends postgresql-client
       - run: bash scripts/test-sql-integration.sh
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.12'
           cache: false
@@ -178,10 +182,10 @@ jobs:
           --health-cmd "pg_isready -U shopstops_ci -d shopstops_ci"
           --health-interval 10s --health-timeout 5s --health-retries 5
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.12'
           cache: false
@@ -190,15 +194,50 @@ jobs:
           SHOPSTOPS_MIGRATION_TEST_DSN: postgres://shopstops_ci:disposable-ci-only@127.0.0.1:5432/shopstops_ci?sslmode=disable
         run: go test ./internal/migrations -run '^TestPostgresIntegration$' -count=1 -v
 
-  build-images:
-    needs: [tests, terraform, sql, migrations]
+  migration-roles:
+    # Separate fresh service: the test creates cluster-wide disposable roles.
+    needs: [tests, sql]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 10
+    services:
+      postgis:
+        image: postgis/postgis:16-3.5
+        env:
+          POSTGRES_USER: shopstops_ci
+          POSTGRES_PASSWORD: disposable-ci-only
+          POSTGRES_DB: shopstops_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U shopstops_ci -d shopstops_ci"
+          --health-interval 10s --health-timeout 5s --health-retries 5
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Disposable migration and limited API role rehearsal
+        env:
+          SHOPSTOPS_ROLE_REHEARSAL_CI: '1'
+          SHOPSTOPS_MIGRATION_TEST_DSN: postgres://shopstops_ci:disposable-ci-only@127.0.0.1:5432/shopstops_ci?sslmode=disable
+        run: |
+          set -euo pipefail
+          output="$(mktemp)"
+          trap 'rm -f "$output"' EXIT
+          go test ./internal/migrations -run '^TestDisposableRoleRehearsal$' -count=1 -v | tee "$output"
+          grep -Eq '^--- PASS: TestDisposableRoleRehearsal \(' "$output"
+
+  build-images:
+    needs: [tests, terraform, sql, migrations, migration-roles]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.12'
           cache: false
@@ -232,6 +271,10 @@ jobs:
           for service in api gateway migrate; do
             container_id="$(docker create "shopstops-${service}:ci")"
             docker cp "${container_id}:/shopstops-${service}" "$scan_dir/shopstops-${service}"
+            if [[ "$service" == migrate || "$service" == api ]]; then
+              docker cp "${container_id}:/etc/shopstops/rds-us-east-1-bundle.pem" "$scan_dir/rds-ca.pem"
+              echo "b1711d12bae51838581281e23b6cb97b1074016873b4dafc80ed14002462dd77  $scan_dir/rds-ca.pem" | sha256sum --check --status
+            fi
             docker rm "$container_id" >/dev/null
             container_id=''
             "$scan_dir/govulncheck" -mode=binary "$scan_dir/shopstops-${service}"
@@ -250,3 +293,26 @@ jobs:
           grep -qi '^X-Frame-Options: DENY' /tmp/headers.txt
           grep -qi '^Content-Security-Policy:' /tmp/headers.txt
           grep -qi '^Cache-Control: no-store' /tmp/headers.txt
+      - name: Save tested staging runtime images for publication review
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          artifact_dir="$RUNNER_TEMP/staging-runtime-images"
+          mkdir -p "$artifact_dir"
+          docker save -o "$artifact_dir/runtime-images.tar" shopstops-api:ci shopstops-gateway:ci shopstops-admin:ci shopstops-osrm:ci
+          archive_sha="$(sha256sum "$artifact_dir/runtime-images.tar" | cut -d' ' -f1)"
+          jq -n --arg sha "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" --arg archive "$archive_sha" \
+            --arg api "$(docker image inspect --format '{{.Id}}' shopstops-api:ci)" \
+            --arg gateway "$(docker image inspect --format '{{.Id}}' shopstops-gateway:ci)" \
+            --arg admin "$(docker image inspect --format '{{.Id}}' shopstops-admin:ci)" \
+            --arg osrm "$(docker image inspect --format '{{.Id}}' shopstops-osrm:ci)" \
+            '{source_sha:$sha,run_id:$run,run_attempt:$attempt,archive_sha256:$archive,images:{api:$api,gateway:$gateway,admin:$admin,osrm:$osrm}}' > "$artifact_dir/metadata.json"
+      - name: Upload tested staging runtime images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: shopstops-runtime-images-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staging-runtime-images/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 1

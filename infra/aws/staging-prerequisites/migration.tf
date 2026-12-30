@@ -30,6 +30,14 @@ resource "aws_security_group" "migration" {
     protocol        = "tcp"
     security_groups = [aws_security_group.vpc_endpoints.id]
   }
+
+  egress {
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "HTTPS image pulls and AWS private endpoint fallback"
+  }
 }
 
 resource "aws_vpc_security_group_ingress_rule" "migration_to_rds" {
@@ -60,7 +68,7 @@ resource "aws_iam_role_policy" "migration_execution" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Effect   = "Allow"
         Action   = ["ecr:GetAuthorizationToken"]
@@ -73,15 +81,15 @@ resource "aws_iam_role_policy" "migration_execution" {
       },
       {
         Effect   = "Allow"
-        Action   = ["secretsmanager:GetSecretValue"]
-        Resource = aws_secretsmanager_secret.database_url.arn
+        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource = "${aws_cloudwatch_log_group.migration.arn}:*"
       },
       {
         Effect   = "Allow"
-        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-        Resource = "${aws_cloudwatch_log_group.migration.arn}:*"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = aws_secretsmanager_secret.migration_database_url.arn
       }
-    ]
+    ])
   })
 }
 

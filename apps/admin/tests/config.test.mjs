@@ -6,7 +6,13 @@ import { shopperURL } from '../src/shopperInputs.ts'
 
 test('admin config preserves manual operator entry but never hides an invalid configured release URL', () => {
   assert.deepEqual(adminConfiguration(undefined, false), { baseUrl: '', error: '' })
+  assert.deepEqual(adminConfiguration(undefined, false, 'https://staging.shopsstops.com'), { baseUrl: 'https://staging.shopsstops.com/v1', error: '' })
+  assert.deepEqual(adminConfiguration(undefined, true, 'http://localhost:5173'), { baseUrl: '', error: '' })
+  assert.deepEqual(adminConfiguration(undefined, false, 'http://staging.shopsstops.com'), { baseUrl: '', error: '' })
+  assert.deepEqual(adminConfiguration(undefined, false, 'https://127.0.0.1'), { baseUrl: '', error: '' })
   assert.deepEqual(adminConfiguration('https://api.shopstops.com/v1/', false), { baseUrl: 'https://api.shopstops.com/v1', error: '' })
+  assert.deepEqual(adminConfiguration('https://api.shopstops.com/v1', false, 'https://staging.shopsstops.com'), { baseUrl: 'https://api.shopstops.com/v1', error: '' })
+  assert.ok(adminConfiguration('http://localhost:8081', false, 'https://staging.shopsstops.com').error)
   for (const url of ['http://localhost:8081', 'https://127.0.0.1', 'https://10.1.1.1', 'https://api.local', 'https://token@api.shopstops.com']) {
     const config = adminConfiguration(url, false)
     assert.ok(config.error); assert.equal(config.baseUrl, ''); assert.ok(!config.error.includes('token@'))

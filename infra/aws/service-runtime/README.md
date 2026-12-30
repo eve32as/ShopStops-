@@ -19,6 +19,7 @@ No data source reads secret values, RDS, VPC, certificate, bucket, images or IAM
 | `vpc_id`, `private_subnet_ids`, `public_subnet_ids` | Existing VPC with DNS support/hostnames; at least two subnets of each kind, distinct AZs and disjoint sets; public ALB routing through existing IGW |
 | `rds_security_group_id` | Existing private PostgreSQL RDS on port 5432; this root adds API egress only, NEVER modifies RDS or its SG |
 | `database_url_secret_arn`, `internal_token_secret_arn` | Two existing same-account/region Secrets Manager **full ARNs**, entire secret values (no JSON selectors); no actual values in Terraform inputs/state/output |
+| `use_us_east_1_rds_ca_bundle` | Optional, default false; selects the API image's bundled regional roots for an independently verified us-east-1 database and image |
 | `secret_kms_key_arns` | Optional exact CMKs encrypting those secrets; default empty for AWS-managed key; Decrypt restricted to Secrets Manager and exact secret encryption contexts |
 | `images` | Object with `api`, `gateway`, `admin`, `osrm`: approved existing same-account/region ECR `repository@sha256:<64 lowercase hex>` references; all must support Linux amd64 |
 | `certificate_arn`, `domain` | Existing issued ACM cert matching the approved public domain, same account/region; certificate status/coverage and DNS checked externally |
@@ -38,11 +39,23 @@ repository, bucket, publisher permission, IdP or domain record is created here.
 Public tasks are never used as a workaround: **all four services assign no public IP**.
 
 Supply `DATABASE_URL` with least-privilege application login and verified TLS
-(`sslmode=verify-full`, approved RDS hostname/root CA). The scratch image contains
-system CA certificates only; independently check whether the selected RDS chain
-is trusted, and bake a reviewed RDS CA bundle into a new immutable API image if
-needed. Merely choosing verify-full without the right trust material is not
-evidence of connectivity. Internal token must be securely generated 32–4096
+(`sslmode=verify-full`, approved RDS hostname/root CA). The proposed API image
+adds a checksum-pinned `us-east-1` RDS regional bundle at
+`/etc/shopstops/rds-us-east-1-bundle.pem` without changing the system CA store
+or automatically setting `PGSSLROOTCERT`. The task selects the bundle only when
+`use_us_east_1_rds_ca_bundle` is explicitly true and `aws_region` is `us-east-1`.
+Terraform cannot verify that the separately supplied database is in that region
+or that the immutable image contains the file. A DSN `sslrootcert` overrides
+`PGSSLROOTCERT`; independently review the secret, database, image provenance and
+root before deployment. The API validates verified TLS for every configured host/fallback
+at startup; the explicit local-development override accepts only literal
+loopback hosts and must never be enabled in deployed tasks. A local tunnel or
+proxy can forward a loopback connection elsewhere, so the override provides no
+remote server authentication. The legacy
+AWS scaffold constructs a URL using `sslmode=require` and is not approved for
+production; do not rely on it for hostname verification. A new image has not
+been published or tested against RDS. Merely choosing verify-full without the
+right trust material is not evidence of connectivity. Internal token must be securely generated 32–4096
 printable non-whitespace ASCII characters, shared only by API/gateway; validate
 actual value privately and rotate both services together via new task starts.
 
@@ -235,3 +248,10 @@ remain unresolved; this root is isolated deployment wiring, not production readi
 - Disposable Terraform data/provider caches were removed; the reviewed lockfile
   remains. No AWS API/resource change, real smoke call, container build, database
   integration, commit or push occurred. CI itself has not run here.
+
+DNS is opt-in: set `create_public_dns_record=true` and supply an existing
+`route53_zone_id` only after domain ownership, certificate coverage, public ALB
+readiness and DNS approval. The resource creates exactly one IPv4 A-alias to the
+ALB and does not create or validate a hosted zone. Default behavior creates no
+DNS record. Verify DNS/certificate/TLS and edge security independently. Outputs
+describe intended URLs, never successful or ready endpoints.

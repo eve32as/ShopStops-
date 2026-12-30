@@ -92,8 +92,8 @@ main-branch subject above. The operator approved the saved correction plan:
 **zero added, one role updated, zero destroyed**. The update changed only the
 exact subject, not ECR permissions, audience, issuer or branch scope; no wildcard
 or legacy-subject acceptance was added. Live IAM read-back and a subsequent
-no-change Terraform plan verified the result. The source correction remains
-local and must be submitted through Git to prevent configuration regression.
+no-change Terraform plan verified the result. The source correction was merged
+in PR #11 so the repository matches the applied trust configuration.
 
 ## Published staging artifact — not executed
 
@@ -118,3 +118,78 @@ seven known-vulnerability matches in the published ELF's Go standard library
 and `golang.org/x/text` dependency. See the [binary scan report](staging-migration-image-scan.md)
 for the artifact, database timestamp, fixed-version guidance and limitations.
 The artifact remains unapproved for execution; it was extracted but not run.
+
+The patched staging replacement was subsequently published and the exact ECR
+artifact scanned without execution. See the [updated binary scan report](staging-migration-image-scan.md#published-patched-staging-artifact--2026-12-23)
+for the new digest, clean time-bound Go binary result, and failed/unsupported ECR
+scan limitation. The older artifact remains blocked and no migration was run.
+
+## Migration-runner follow-up — local only
+
+Read-only RDS metadata on 2026-12-23 showed `shopstops-staging` available,
+encrypted, not publicly accessible, protected from deletion, and configured for
+seven-day backups, with a reported latest restorable time. It is single-AZ.
+Those settings do **not** prove that a backup can be restored or that a migration
+rehearsal has occurred; the database schema and migration ledger remain unknown.
+
+A local runner update replaces an invalid AWS CLI ECS Exec flag with the
+documented `--disable-execute-command`, aligns evidence-label syntax with the
+migration executable, and validates expected staging account resource outputs
+before registration. Mocked tests cover these validations; no real ECS task
+or database operation was run. Exact names are tied to the current staging IaC
+and will need review if that infrastructure changes. Still independently verify
+the secret's actual target, database role and TLS setup, approved image/provenance,
+backup recovery and restore rehearsal before authorizing any apply. A real plan
+registers a task definition and starts a potentially billable ECS task, and is
+not authorized by these local tests.
+If the ECS waiter times out or the operator interrupts the script, the task may
+continue running. Check its actual state and logs before any retry; the runner
+does not automatically stop it or prove whether a database operation committed.
+
+## Connection preflight — 2026-12-23
+
+The operator-selected AWS profile was used to compare the staging database URL
+secret with RDS metadata privately in memory; no secret value or credential was
+printed or stored. The secret's host, port and database name matched the staging
+RDS instance and `shopstops`, and its URL requested `sslmode=verify-full` without
+an explicit `sslrootcert`. The configured username matched the RDS **master
+username**, not a separately verified least-privilege migration login. Matching
+metadata does not establish server connectivity, PostgreSQL permissions, or that
+the secret is suitable for migration or the application.
+
+RDS reports CA identifier `rds-ca-rsa2048-g1`. The verified published image's
+first layer contained a system CA bundle, but the selected `us-east-1` RDS root
+certificate from AWS's regional trust bundle was not present in it. The image
+manifest and inspected layer digests were verified; later layers were not fully
+inspected, and no TLS connection was made. Consequently the image's effective
+RDS trust remains **unverified** and is likely incompatible unless an approved
+RDS CA is supplied by a reviewed method. Do not weaken TLS verification. The
+master-credential issue, effective trust, role grants and backup/restore rehearsal
+require review before starting a staging task or applying migrations.
+
+### Proposed staging TLS remediation — not deployed
+
+The migration image build now downloads AWS's `us-east-1` RDS regional root
+bundle over HTTPS and requires the reviewed SHA-256 checksum
+`b1711d12bae51838581281e23b6cb97b1074016873b4dafc80ed14002462dd77` before
+copying it to `/etc/shopstops/rds-us-east-1-bundle.pem`. The regular system CA
+bundle remains unchanged. The staging migration task sets `PGSSLROOTCERT` to
+the RDS bundle; the URL must still specify `sslmode=verify-full` and PostgreSQL
+hostname verification remains mandatory. This is scoped to the migration task,
+not an application or production CA configuration.
+
+An explicit `sslrootcert` in the database URL takes precedence over
+`PGSSLROOTCERT`. The earlier secret preflight found no such override, but the
+secret may change; verify its effective settings again before any live task.
+
+Local no-network configuration tests verified that the PostgreSQL driver loads
+an explicitly supplied root and preserves hostname verification; missing roots
+and weaker remote TLS modes fail. Mocked task tests verify the environment
+setting. Hosted CI built the image and checked the file checksum; that CI image
+was not published or tested against RDS. A replacement image containing the
+bundle has not been published to ECR. AWS CA rotation requires an explicit
+reviewed bundle/checksum update; a changed bundle
+will fail the build rather than being silently trusted. These changes do not
+resolve the master-credential issue or establish database-level restore
+validation. An approved PITR copy reached `available` but was not connected to
+or queried; see the [database identity separation proposal](staging-database-identity-plan.md).

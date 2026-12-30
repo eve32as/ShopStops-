@@ -1,5 +1,43 @@
 # Production launch status — 2026-11-15
 
+## Current update — 2026-12-28
+
+- A metadata-only check in account `744135172317`, `us-east-1`, found no
+  load balancers and only the staging migration ECS cluster. This does not
+  rule out gateways in other accounts, regions or providers; no public gateway
+  URL has been verified.
+- The API, gateway, admin and OSRM ECR repositories each reported zero images;
+  the migration repository reported four. An S3 listing returned no immediate
+  prefixes under `datasets/new-york/`; it does not prove the bucket is empty.
+  Reviewed runtime image digests and an OSRM release remain deployment gates.
+- The dedicated staging migration URL secret exists, and the migration
+  execution role's inspected inline policy names that secret for
+  `secretsmanager:GetSecretValue`. No secret value was read. Other effective
+  permissions, PostgreSQL login/grants, RDS TLS and a database-level restore
+  rehearsal remain unverified. RDS reported available, private and encrypted,
+  with seven-day retention and CA `rds-ca-rsa2048-g1`.
+- Prior clone bootstrap diagnostics reached a SQL statement that failed; that
+  is not a successful migration or proof of a complete restore rehearsal.
+  The earlier 2026-12-26 update below is historical and its description of an
+  absent dedicated secret and shared inline grant is superseded by this check.
+- No AWS resources were modified, no database was accessed and no task or
+  deployment was started by this metadata check. Production remains blocked.
+
+## Current update — 2026-12-26
+
+- A read-only AWS IAM and Secrets Manager check on 2026-12-26 found the live
+  `shopstops-staging-migration-execution` role still grants
+  `secretsmanager:GetSecretValue` on the shared `shopstops/staging/database-url`
+  secret. No dedicated `migration-database-url` secret was listed. No secret
+  values or database credentials were read, and no AWS resources were changed.
+- The migration runner now fails closed unless a dedicated migration secret ARN
+  exactly matches the Terraform policy input. This code safeguard is merged, but
+  the live IAM policy, dedicated secret and PostgreSQL migration identity have
+  not been provisioned or applied. Database credentials, effective grants, RDS
+  TLS, backups and a restore rehearsal remain unresolved staging gates.
+- No ECS migration task, migration apply, image publication or production
+  deployment occurred during this update. Production launch remains blocked.
+
 ## Current update — 2026-12-23
 
 - The operator selected AWS account `744135172317` for production and reports
