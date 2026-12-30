@@ -2,6 +2,7 @@ package migrations
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -20,6 +21,10 @@ func TestPostgresIntegration(t *testing.T) {
 	o.AllowLocalTest = true
 	o.ExpectedDatabase = "shopstops_ci"
 	o.Timeout = 3 * time.Minute
+	files, err := loadManifest(o.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
 	c, err := connectionConfig(dsn, o)
 	if err != nil {
 		t.Fatal("integration DSN refused by disposable guard")
@@ -41,8 +46,11 @@ func TestPostgresIntegration(t *testing.T) {
 		t.Fatal("integration requires fresh service without ledger")
 	}
 	r, err := Run(ctx, dsn, o)
-	if err != nil || len(r.Pending) != 11 {
-		t.Fatal("fresh plan failed; service must have no untracked public objects")
+	if err != nil {
+		t.Fatalf("fresh plan failed (sanitized): %v", err)
+	}
+	if len(r.Pending) != len(files) {
+		t.Fatalf("fresh plan returned %d pending migrations, want %d", len(r.Pending), len(files))
 	}
 	if db.QueryRowContext(ctx, "SELECT to_regclass('public.shopstops_schema_migrations') IS NOT NULL").Scan(&ledger) != nil || ledger {
 		t.Fatal("fresh plan created ledger")
@@ -93,8 +101,8 @@ func TestPostgresIntegration(t *testing.T) {
 	apply.BackupReference = "ci-not-a-production-backup"
 	apply.RestoreTestReference = "ci-not-a-production-restore"
 	r, err = Run(ctx, dsn, apply)
-	if err != nil || r.Applied != 11 {
-		t.Fatalf("apply 001-011 failed (sanitized): %v", err)
+	if err != nil || r.Applied != len(files) {
+		t.Fatalf("apply failed (sanitized): applied=%d want=%d error=%v", r.Applied, len(files), err)
 	}
 	r, err = Run(ctx, dsn, o)
 	if err != nil || len(r.Pending) != 0 {
@@ -105,15 +113,11 @@ func TestPostgresIntegration(t *testing.T) {
 		t.Fatal("repeat apply was not a no-op")
 	}
 	var evidence, private bool
-	if db.QueryRowContext(ctx, `SELECT count(*)=11 AND bool_and(backup_reference=$1 AND restore_test_reference=$2 AND applied_at IS NOT NULL) FROM public.shopstops_schema_migrations`, apply.BackupReference, apply.RestoreTestReference).Scan(&evidence) != nil || !evidence {
+	if db.QueryRowContext(ctx, `SELECT count(*)=$3 AND bool_and(backup_reference=$1 AND restore_test_reference=$2 AND applied_at IS NOT NULL) FROM public.shopstops_schema_migrations`, apply.BackupReference, apply.RestoreTestReference, len(files)).Scan(&evidence) != nil || !evidence {
 		t.Fatal("missing transactional history/evidence")
 	}
 	if db.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM pg_class c CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl,acldefault('r',c.relowner))) a WHERE c.oid='public.shopstops_schema_migrations'::regclass AND a.grantee=0)`).Scan(&private) != nil || !private {
 		t.Fatal("ledger grants privileges to PUBLIC")
-	}
-	files, err := loadManifest(o.Directory)
-	if err != nil {
-		t.Fatal(err)
 	}
 	copyDir := t.TempDir()
 	for _, m := range files {
@@ -126,16 +130,17 @@ func TestPostgresIntegration(t *testing.T) {
 		t.Fatal("checksum drift accepted")
 	}
 	writeFile(t, copyDir, files[0].name, string(files[0].sql))
-	writeFile(t, copyDir, "012_rollback_probe.sql", "CREATE TABLE public.migration_rollback_probe(id integer); SELECT 1/0;")
+	probeName := fmt.Sprintf("%03d_rollback_probe.sql", len(files)+1)
+	writeFile(t, copyDir, probeName, "CREATE TABLE public.migration_rollback_probe(id integer); SELECT 1/0;")
 	apply.Directory = copyDir
 	if _, err := Run(ctx, dsn, apply); err == nil {
-		t.Fatal("failing migration 012 succeeded")
+		t.Fatal("failing probe migration succeeded")
 	}
-	if db.QueryRowContext(ctx, `SELECT to_regclass('public.migration_rollback_probe') IS NULL AND (SELECT count(*)=11 FROM public.shopstops_schema_migrations)`).Scan(&absent) != nil || !absent {
+	if db.QueryRowContext(ctx, `SELECT to_regclass('public.migration_rollback_probe') IS NULL AND (SELECT count(*)=$1 FROM public.shopstops_schema_migrations)`, len(files)).Scan(&absent) != nil || !absent {
 		t.Fatal("SQL/history did not roll back together")
 	}
-	// Repair ONLY an unapplied temporary fixture, never repository 001-011.
-	writeFile(t, copyDir, "012_rollback_probe.sql", "CREATE TABLE public.migration_rollback_probe(id integer);")
+	// Repair ONLY an unapplied temporary fixture, never repository migrations.
+	writeFile(t, copyDir, probeName, "CREATE TABLE public.migration_rollback_probe(id integer);")
 	r, err = Run(ctx, dsn, apply)
 	if err != nil || r.Applied != 1 {
 		t.Fatal("retry after unapplied fixture repair failed")

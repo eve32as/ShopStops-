@@ -44,10 +44,11 @@ func TestOperationPolicyMatchesOpenAPI(t *testing.T) {
 		}
 		delete(contract, key)
 		switch op.role {
-		case "", "customer", "merchant", "admin", "blocked":
+		case "", "customer", "merchant", "admin", "dispatch_admin", "blocked":
 		default:
 			t.Fatalf("unreviewed route role: %s", op.role)
 		}
+
 		path := strings.ReplaceAll(op.path, "{id}", testID)
 		if _, ok := route(op.method, path); !ok {
 			t.Fatalf("explicit operation does not match: %s", key)
@@ -55,5 +56,18 @@ func TestOperationPolicyMatchesOpenAPI(t *testing.T) {
 	}
 	if len(contract) != 0 {
 		t.Fatal("OpenAPI operation lacks an explicit gateway policy")
+	}
+}
+
+func TestDispatchOptimizationRolePolicy(t *testing.T) {
+	for _, role := range []string{"dispatch", "admin"} {
+		if !roleAllowed(role, "dispatch_admin") {
+			t.Errorf("%s should access optimization operations", role)
+		}
+	}
+	for _, role := range []string{"customer", "merchant", "driver", "dispatch_admin"} {
+		if roleAllowed(role, "dispatch_admin") {
+			t.Errorf("%s should not access optimization operations", role)
+		}
 	}
 }

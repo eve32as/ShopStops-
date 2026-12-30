@@ -51,7 +51,7 @@ export async function connect(page, api) {
   await page.getByRole('textbox', { name: 'Operator connection · public gateway URL' }).fill(gateway)
   await Promise.all([
     page.waitForResponse(response => response.url() === `${gateway}/admin/overview` && response.request().method() === 'GET'),
-    page.getByLabel('Admin session token', { exact: true }).fill(syntheticToken),
+    page.getByLabel('Operator session token', { exact: true }).fill(syntheticToken),
   ])
   await expect.poll(() => api.calls.filter(call => call.path === '/v1/admin/overview').length).toBe(1)
 }

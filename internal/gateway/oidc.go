@@ -125,7 +125,7 @@ func claimsIdentity(subject string, claims map[string]json.RawMessage, trusted b
 	}
 	switch id.role {
 	case "customer": // Customer references always use sub, never client-selected IDs.
-	case "admin", "merchant", "driver":
+	case "admin", "dispatch", "merchant", "driver":
 		if raw, ok := claims[ActorClaim]; ok {
 			var value *string
 			if err := json.Unmarshal(raw, &value); err != nil || value == nil {

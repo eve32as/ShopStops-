@@ -39,10 +39,10 @@ func manifestFixture(t *testing.T) []migration {
 
 func TestManifestReviewedSQL(t *testing.T) {
 	m, err := loadManifest("../../db/migrations")
-	if err != nil || len(m) != 11 {
+	if err != nil || len(m) != 18 {
 		t.Fatalf("reviewed manifest: count=%d error=%v", len(m), err)
 	}
-	if m[10].name != "011_extra_pickup_test_checkout.sql" {
+	if m[17].name != "018_route_optimization.sql" {
 		t.Fatal("review new migration set")
 	}
 }

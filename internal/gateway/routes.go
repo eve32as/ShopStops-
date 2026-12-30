@@ -37,6 +37,10 @@ var operations = []operation{
 	{"POST", "/admin/shopper/tasks/{id}/complete", "admin", 8 * 1024},
 	{"GET", "/admin/overview", "admin", 0},
 	{"GET", "/admin/checkouts/{id}/refund", "admin", 0},
+	{"POST", "/dispatch/routes/{id}/optimizations", "dispatch_admin", 0},
+	{"GET", "/dispatch/routes/{id}/optimizations/{id}", "dispatch_admin", 0},
+	{"POST", "/dispatch/routes/{id}/optimizations/{id}/approve", "dispatch_admin", 0},
+	{"GET", "/dispatch/route-optimization-metrics", "dispatch_admin", 0},
 	{"POST", "/checkouts", "blocked", 0},
 	{"POST", "/checkouts/{id}/payment", "blocked", 0},
 	{"GET", "/driver/routes/{id}", "blocked", 0},
@@ -45,6 +49,13 @@ var operations = []operation{
 	{"GET", "/driver/bundles/{id}", "blocked", 0},
 	{"POST", "/driver/bundles/{id}/stops/{id}/events", "blocked", 0},
 	{"POST", "/dispatch/bundles", "blocked", 0},
+}
+
+func roleAllowed(actual, required string) bool {
+	if required == "dispatch_admin" {
+		return actual == "dispatch" || actual == "admin"
+	}
+	return actual == required
 }
 
 func route(method, path string) (operation, bool) {

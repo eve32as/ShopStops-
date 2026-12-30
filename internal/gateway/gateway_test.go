@@ -45,6 +45,9 @@ func TestForwardingRebuildsHeaders(t *testing.T) {
 		{"finance scenario", "POST", "/v1/admin/finance/scenarios", "admin"},
 		{"finance cost", "POST", "/v1/admin/finance/costs", "admin"},
 		{"finance report", "GET", "/v1/admin/finance/costs?period=2026-11&limit=50", "admin"},
+		{"optimization dispatcher", "POST", "/v1/dispatch/routes/" + testID + "/optimizations", "dispatch"},
+		{"optimization admin", "GET", "/dispatch/routes/" + testID + "/optimizations/" + testID, "admin"},
+		{"optimization metrics", "GET", "/dispatch/route-optimization-metrics", "dispatch"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -94,6 +97,50 @@ func TestForwardingRebuildsHeaders(t *testing.T) {
 				if w.Header().Get(key) != "" {
 					t.Errorf("response header %s leaked", key)
 				}
+			}
+		})
+	}
+}
+
+func TestRouteOptimizationGatewayRoles(t *testing.T) {
+	for _, role := range []string{"dispatch", "admin"} {
+		t.Run(role, func(t *testing.T) {
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.Header.Get("X-ShopStops-Actor-Role"); got != role {
+					t.Errorf("forwarded role = %q; want %q", got, role)
+				}
+				if got := r.Header.Get("Idempotency-Key"); got != "optimization-key" {
+					t.Errorf("idempotency key = %q", got)
+				}
+				w.WriteHeader(http.StatusAccepted)
+			}))
+			defer backend.Close()
+			h := newHandler(testConfig(backend.URL), &fakeVerifier{id: identity{actor: testID, role: role}})
+			req := httptest.NewRequest(http.MethodPost,
+				"/v1/dispatch/routes/"+testID+"/optimizations", nil)
+			req.Header.Set("Authorization", "Bearer "+"test-token")
+			req.Header.Set("Idempotency-Key", "optimization-key")
+			recorder := httptest.NewRecorder()
+			h.ServeHTTP(recorder, req)
+			if recorder.Code != http.StatusAccepted {
+				t.Fatalf("status = %d: %s", recorder.Code, recorder.Body)
+			}
+		})
+	}
+	for _, role := range []string{"customer", "merchant", "driver"} {
+		t.Run(role+" denied", func(t *testing.T) {
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				t.Fatal("unauthorized optimization reached backend")
+			}))
+			defer backend.Close()
+			h := newHandler(testConfig(backend.URL), &fakeVerifier{id: identity{actor: testID, role: role}})
+			req := httptest.NewRequest(http.MethodGet,
+				"/dispatch/route-optimization-metrics", nil)
+			req.Header.Set("Authorization", "Bearer "+"test-token")
+			recorder := httptest.NewRecorder()
+			h.ServeHTTP(recorder, req)
+			if recorder.Code != http.StatusForbidden {
+				t.Fatalf("status = %d; want 403", recorder.Code)
 			}
 		})
 	}

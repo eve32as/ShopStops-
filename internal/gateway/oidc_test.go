@@ -89,6 +89,12 @@ func TestRemoteSignedOIDCVerification(t *testing.T) {
 	if err != nil || id.role != "admin" {
 		t.Fatal("configured trusted admin contract rejected")
 	}
+	dispatchClaims := claims()
+	dispatchClaims[RoleClaim] = "dispatch"
+	id, err = v.verify(context.Background(), signedTestToken(t, key, jose.RS256, dispatchClaims))
+	if err != nil || id.role != "dispatch" || id.actor != "test-subject" {
+		t.Fatal("configured trusted dispatch contract rejected")
+	}
 	for _, tc := range []struct {
 		name   string
 		mutate func(map[string]any)

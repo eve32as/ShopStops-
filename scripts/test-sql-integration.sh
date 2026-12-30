@@ -13,13 +13,13 @@ empty="$("${psql_command[@]}" -Atc "SELECT (SELECT count(*) FROM pg_class c JOIN
 [[ "$empty" == 0 ]] || { printf 'CI database must have a fresh public schema.\n' >&2; exit 1; }
 shopt -s nullglob
 migrations=("$repo_root"/db/migrations/*.sql)
-expected=(001_delivery_foundation 002_unified_marketplace 003_stripe_checkout_payments 004_billing_refunds_disputes 005_driver_stop_progress 006_catalog_orders 007_merchant_catalog_management 008_finance_costs 009_priority_test_checkout 010_shopper_completion 011_extra_pickup_test_checkout)
+expected=(001_delivery_foundation 002_unified_marketplace 003_stripe_checkout_payments 004_billing_refunds_disputes 005_driver_stop_progress 006_catalog_orders 007_merchant_catalog_management 008_finance_costs 009_priority_test_checkout 010_shopper_completion 011_extra_pickup_test_checkout 012_driver_fraud_monitor 013_driver_rerouting_tracking 014_weekly_payout_notifications 015_driver_route_assignment 016_driver_eligibility 017_checkr_driver_screening 018_route_optimization)
 [[ ${#migrations[@]} -eq ${#expected[@]} ]] || { printf 'Review CI migration ordering when the migration set changes.\n' >&2; exit 1; }
 for ((i=0; i<${#migrations[@]}; i++)); do
   [[ "${migrations[i]##*/}" == "${expected[i]}.sql" ]] || { printf 'Unexpected migration ordering.\n' >&2; exit 1; }
 done
 for migration in "${migrations[@]}"; do
-  # Inspected 001-011: no top-level BEGIN/COMMIT, no concurrent indexes.
+  # Inspected 001-018: no top-level BEGIN/COMMIT, no concurrent indexes.
   "${psql_command[@]}" --single-transaction --file="$migration"
 done
 fixtures=("$repo_root"/db/tests/*.sql)

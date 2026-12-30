@@ -16,7 +16,8 @@ legacy [AWS scaffold](../infra/aws/README.md) must not be applied as production.
   CA certificates, UID/GID 10001, private HTTP port 8080. Mandatory HTTPS OIDC
   discovery, reviewed exact route policies and default customer-only identity.
   [Gateway configuration and limits](identity-gateway.md) explain trusted claim
-  provisioning and blocked checkout/driver/dispatch routes. This implementation
+  provisioning and blocked checkout/driver/dispatch-execution routes, with a
+  separately allowlisted route-optimization workflow. This implementation
   does not complete the deployed identity, ALB/TLS or production release gates.
 - [Admin image](../docker/admin/Dockerfile): lockfile-based `npm ci`, lint and
   Vite production build, nginx UID/GID 101, port 8080 and static `/healthz`.

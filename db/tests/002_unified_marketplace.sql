@@ -469,8 +469,207 @@ $$;
 SELECT create_unified_route(:'checkout_id', 'route-test-key', 'osrm')
     AS route_id \gset
 UPDATE unified_delivery_routes
-SET driver_ref = 'driver-test', status = 'in_progress'
+SET status = 'routed'
 WHERE id = :'route_id';
+INSERT INTO unified_route_legs (
+    route_id, from_sequence, to_sequence, distance_meters,
+    duration_seconds, provider, geometry
+) VALUES
+    (:'route_id', 1, 2, 500, 60, 'osrm', '[[0,0],[1,1]]'),
+    (:'route_id', 2, 3, 500, 60, 'osrm', '[[1,1],[2,2]]');
+SELECT set_driver_profile('driver-test', 'Test Driver', 'pending', 'admin-test');
+DO $$
+DECLARE
+    v_message text;
+BEGIN
+    BEGIN
+        PERFORM set_driver_profile('driver-test', 'Test Driver', 'active', 'admin-test');
+        RAISE EXCEPTION 'driver activated without an approved screening';
+    EXCEPTION WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_message = MESSAGE_TEXT;
+        IF v_message NOT LIKE '%latest completed driver screening must be approved%' THEN
+            RAISE;
+        END IF;
+    END;
+END;
+$$;
+INSERT INTO driver_screenings (
+    driver_ref, idempotency_key, package_id, work_location_city,
+    work_location_region, work_location_country, status, provider_status,
+    provider_result, requested_by
+) VALUES (
+    'driver-test', 'driver-test-screening', 'test-package', 'Washington',
+    'DC', 'US', 'complete', 'complete', 'clear', 'admin-test'
+) RETURNING id AS screening_id \gset
+SELECT * FROM record_driver_screening_review(
+    :'screening_id', 'driver-test', 'approved', 'admin-test'
+);
+SELECT set_driver_profile('driver-test', 'Test Driver', 'active', 'admin-test');
+SELECT set_driver_profile('driver-test', 'Test Driver', 'active', 'admin-test');
+SELECT id AS optimization_stop_1 FROM unified_route_stops
+WHERE route_id = :'route_id' AND sequence = 1 \gset
+SELECT id AS optimization_stop_2 FROM unified_route_stops
+WHERE route_id = :'route_id' AND sequence = 2 \gset
+SELECT id AS optimization_stop_3 FROM unified_route_stops
+WHERE route_id = :'route_id' AND sequence = 3 \gset
+SELECT request_route_optimization(
+    :'route_id', 'route-optimization-test', 'dispatcher-test'
+) AS optimization_id \gset
+UPDATE route_optimization_jobs
+SET status = 'processing', attempts = 1, lease_token = gen_random_uuid(),
+    locked_until = now() + interval '1 minute'
+WHERE id = :'optimization_id'
+RETURNING lease_token AS optimization_lease_token \gset
+SELECT complete_route_optimization(
+    :'optimization_id', :'optimization_lease_token',
+    1000, 100, ARRAY[
+        :'optimization_stop_2'::uuid,
+        :'optimization_stop_1'::uuid,
+        :'optimization_stop_3'::uuid
+    ], 200, 80, 200,
+    '[
+      {"from_sequence":1,"to_sequence":2,"distance_meters":250,"duration_seconds":40,"geometry":[[0,0],[1,1]]},
+      {"from_sequence":2,"to_sequence":3,"distance_meters":250,"duration_seconds":40,"geometry":[[1,1],[2,2]]}
+    ]'::jsonb
+);
+SELECT apply_route_optimization(
+    :'route_id', :'optimization_id', 'dispatcher-test'
+);
+SELECT set_config('shopstops.test_optimization_id', :'optimization_id', true);
+SELECT set_config('shopstops.test_route_id', :'route_id', true);
+SELECT set_config('shopstops.test_optimization_stop_1', :'optimization_stop_1', true);
+SELECT set_config('shopstops.test_optimization_stop_2', :'optimization_stop_2', true);
+DO $$
+BEGIN
+    IF (SELECT status FROM route_optimization_jobs
+        WHERE id = current_setting('shopstops.test_optimization_id')::uuid) <> 'applied' THEN
+        RAISE EXCEPTION 'approved route optimization was not applied';
+    END IF;
+    IF (SELECT id FROM unified_route_stops
+        WHERE route_id = current_setting('shopstops.test_route_id')::uuid
+          AND sequence = 1)
+       <> current_setting('shopstops.test_optimization_stop_2')::uuid
+       OR (SELECT id FROM unified_route_stops
+           WHERE route_id = current_setting('shopstops.test_route_id')::uuid
+             AND sequence = 2)
+          <> current_setting('shopstops.test_optimization_stop_1')::uuid
+       OR (SELECT count(*) FROM unified_route_legs
+           WHERE route_id = current_setting('shopstops.test_route_id')::uuid
+             AND distance_meters = 250) <> 2 THEN
+        RAISE EXCEPTION 'approved route optimization should reorder stops and replace legs';
+    END IF;
+END;
+$$;
+SELECT id AS stale_snapshot_stop_1 FROM unified_route_stops
+WHERE route_id = :'route_id' AND sequence = 1 \gset
+SELECT id AS stale_snapshot_stop_2 FROM unified_route_stops
+WHERE route_id = :'route_id' AND sequence = 2 \gset
+SELECT id AS stale_snapshot_stop_3 FROM unified_route_stops
+WHERE route_id = :'route_id' AND sequence = 3 \gset
+SELECT request_route_optimization(
+    :'route_id', 'route-optimization-stale-test', 'dispatcher-test'
+) AS stale_optimization_id \gset
+UPDATE route_optimization_jobs
+SET status = 'processing', attempts = 1, lease_token = gen_random_uuid(),
+    locked_until = now() + interval '1 minute'
+WHERE id = :'stale_optimization_id'
+RETURNING lease_token AS stale_optimization_lease_token \gset
+SELECT complete_route_optimization(
+    :'stale_optimization_id', :'stale_optimization_lease_token',
+    500, 80, ARRAY[
+        :'stale_snapshot_stop_2'::uuid,
+        :'stale_snapshot_stop_1'::uuid,
+        :'stale_snapshot_stop_3'::uuid
+    ], 400, 60, 200,
+    '[
+      {"from_sequence":1,"to_sequence":2,"distance_meters":200,"duration_seconds":30,"geometry":[[0,0],[1,1]]},
+      {"from_sequence":2,"to_sequence":3,"distance_meters":200,"duration_seconds":30,"geometry":[[1,1],[2,2]]}
+    ]'::jsonb
+);
+UPDATE unified_route_legs
+SET distance_meters = distance_meters + 1
+WHERE route_id = :'route_id' AND from_sequence = 1;
+SELECT apply_route_optimization(
+    :'route_id', :'stale_optimization_id', 'dispatcher-test'
+);
+UPDATE unified_route_legs
+SET distance_meters = 250
+WHERE route_id = :'route_id' AND from_sequence = 1;
+SELECT set_config(
+    'shopstops.test_stale_optimization_id', :'stale_optimization_id', true
+);
+DO $$
+BEGIN
+    IF (SELECT status FROM route_optimization_jobs
+        WHERE id = current_setting('shopstops.test_stale_optimization_id')::uuid) <> 'stale' THEN
+        RAISE EXCEPTION 'route mutation should invalidate pending optimization preview';
+    END IF;
+END;
+$$;
+SELECT set_driver_profile('driver-pending', 'Pending Driver', 'pending', 'admin-test');
+SELECT set_config('shopstops.test_route_id', :'route_id', true);
+DO $$
+DECLARE
+    v_message text;
+BEGIN
+    BEGIN
+        PERFORM assign_unified_driver(
+            current_setting('shopstops.test_route_id')::uuid,
+            'driver-pending', 'dispatch-test'
+        );
+        RAISE EXCEPTION 'pending driver profile was assigned';
+    EXCEPTION WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_message = MESSAGE_TEXT;
+        IF v_message NOT LIKE '%driver is not active with an approved current screening%' THEN
+            RAISE;
+        END IF;
+    END;
+END;
+$$;
+SELECT assign_unified_driver(:'route_id', 'driver-test', 'dispatch-test');
+SELECT assign_unified_driver(:'route_id', 'driver-test', 'dispatch-test');
+UPDATE unified_delivery_routes
+SET status = 'in_progress'
+WHERE id = :'route_id';
+SELECT set_config(
+    'shopstops.test_assignment_replay_status',
+    assign_unified_driver(:'route_id', 'driver-test', 'dispatch-test'),
+    true
+);
+DO $$
+BEGIN
+    IF current_setting('shopstops.test_assignment_replay_status') <> 'in_progress' THEN
+        RAISE EXCEPTION 'assignment retry should return the route current status';
+    END IF;
+END;
+$$;
+UPDATE unified_checkouts
+SET status = 'paid'
+WHERE id = :'api_checkout_id';
+SELECT create_unified_route(:'api_checkout_id', 'route-assignment-conflict-key', 'osrm')
+    AS competing_route_id \gset
+UPDATE unified_delivery_routes
+SET status = 'routed'
+WHERE id = :'competing_route_id';
+SELECT set_config('shopstops.test_competing_route_id', :'competing_route_id', true);
+DO $$
+DECLARE
+    v_message text;
+BEGIN
+    BEGIN
+        PERFORM assign_unified_driver(
+            current_setting('shopstops.test_competing_route_id')::uuid,
+            'driver-test', 'dispatch-test'
+        );
+        RAISE EXCEPTION 'driver with an active route was assigned another route';
+    EXCEPTION WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_message = MESSAGE_TEXT;
+        IF v_message NOT LIKE '%driver already has an active route%' THEN
+            RAISE;
+        END IF;
+    END;
+END;
+$$;
 SELECT set_config('shopstops.test_route_id', :'route_id', true);
 SELECT set_config('shopstops.test_partner_store_id', :'partner_store_id', true);
 SELECT id AS route_stop_1 FROM unified_route_stops
@@ -550,6 +749,25 @@ SELECT record_driver_location(
     ST_SetSRID(ST_MakePoint(-76.989, 38.91), 4326)::geography,
     now() + interval '5 seconds', 'gps-event-2'
 );
+SELECT record_driver_location(
+    :'route_id', 'driver-test',
+    ST_SetSRID(ST_MakePoint(-76.8, 38.91), 4326)::geography,
+    now() + interval '10 seconds', 'gps-event-3'
+);
+INSERT INTO driver_route_reroutes (
+    route_id, driver_ref, sample_id, to_sequence, idempotency_key,
+    driver_location, deviation_miles, distance_meters, duration_seconds, geometry
+)
+SELECT :'route_id', 'driver-test', sample.id, 2, 'reroute-test-key',
+       sample.location, 0.35, 2000, 300,
+       '[{"latitude":38.91,"longitude":-76.8},{"latitude":38.91,"longitude":-76.99}]'::jsonb
+FROM driver_location_samples sample
+WHERE sample.event_id = 'gps-event-3';
+INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload)
+VALUES (
+    'unified_delivery_route', :'route_id', 'delivery.route.rerouted',
+    jsonb_build_object('routeId', :'route_id', 'toSequence', 2, 'distanceMeters', 2000)
+);
 
 DO $$
 DECLARE
@@ -562,15 +780,51 @@ BEGIN
           <> 'pickup,pickup,dropoff'
        OR (SELECT store_location_id FROM unified_route_stops
            WHERE route_id = v_route_id AND sequence = 1)
-          <> current_setting('shopstops.test_anchor_store_id')::uuid
+          <> current_setting('shopstops.test_partner_store_id')::uuid
        OR (SELECT store_location_id FROM unified_route_stops
            WHERE route_id = v_route_id AND sequence = 2)
-          <> current_setting('shopstops.test_partner_store_id')::uuid THEN
-        RAISE EXCEPTION 'unified route should lock anchor pickup, market pickup, dropoff';
+          <> current_setting('shopstops.test_anchor_store_id')::uuid THEN
+       RAISE EXCEPTION 'approved optimization should swap pickups but keep dropoff last';
     END IF;
     IF (SELECT count(*) FROM driver_location_samples
-        WHERE route_id = v_route_id) <> 2 THEN
+        WHERE route_id = v_route_id) <> 3 THEN
         RAISE EXCEPTION 'driver GPS samples were not recorded';
+    END IF;
+    IF (SELECT count(*) FROM outbox_events
+        WHERE aggregate_id = v_route_id
+          AND event_type = 'delivery.route.assigned') <> 1 THEN
+        RAISE EXCEPTION 'route assignment must emit one audit event, including on retry';
+    END IF;
+    IF (SELECT count(*) FROM outbox_events
+        WHERE aggregate_type = 'driver_profile'
+          AND event_type = 'driver.profile.created'
+          AND payload ->> 'driverRef' = 'driver-test') <> 1
+       OR (SELECT status FROM driver_profiles WHERE driver_ref = 'driver-test') <> 'active'
+       OR (SELECT verified_by FROM driver_profiles WHERE driver_ref = 'driver-test') <> 'admin-test'
+       OR (SELECT count(*) FROM outbox_events
+           WHERE aggregate_type = 'driver_profile'
+             AND event_type = 'driver.profile.created'
+             AND payload ->> 'driverRef' = 'driver-pending') <> 1 THEN
+        RAISE EXCEPTION 'driver profile verification and audit event must persist idempotently';
+    END IF;
+    IF (SELECT count(*) FROM driver_fraud_alerts
+        WHERE route_id = v_route_id AND alert_type = 'impossible_speed'
+          AND status = 'open') <> 1 THEN
+        RAISE EXCEPTION 'extreme GPS segment should create one review alert';
+    END IF;
+    IF (SELECT count(*) FROM driver_fraud_alerts
+        WHERE route_id = v_route_id AND alert_type = 'route_expansion'
+          AND status = 'open') <> 1 THEN
+        RAISE EXCEPTION 'large telemetry route expansion should create one review alert';
+    END IF;
+    IF (SELECT count(*) FROM driver_route_reroutes
+        WHERE route_id = v_route_id AND driver_ref = 'driver-test'
+          AND to_sequence = 2 AND deviation_miles > 0.2) <> 1
+       OR NOT EXISTS (
+           SELECT 1 FROM outbox_events
+           WHERE aggregate_id = v_route_id AND event_type = 'delivery.route.rerouted'
+       ) THEN
+        RAISE EXCEPTION 'driver reroute audit and outbox event must persist';
     END IF;
 
     BEGIN
@@ -669,6 +923,69 @@ BEGIN
     END IF;
 END;
 $$;
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM route_optimization_actual_metrics
+        WHERE route_id = current_setting('shopstops.test_route_id')::uuid) <> 1 THEN
+        RAISE EXCEPTION 'completed optimized route should expose GPS and stop-event outcomes';
+    END IF;
+END;
+$$;
+
+INSERT INTO driver_payout_profiles (driver_ref, email_address, updated_by)
+VALUES ('driver-test', 'driver-test@example.com', 'admin-test');
+INSERT INTO driver_weekly_earnings_statements (
+    driver_ref, period_start, period_end, completed_routes, distance_meters,
+    base_pay_cents, mileage_pay_cents, total_earnings_cents,
+    mileage_rate_cents_per_mile
+)
+VALUES (
+    'driver-test', date_trunc('week', current_date)::date - 7,
+    date_trunc('week', current_date)::date, 1, 4000, 700, 100, 800, 45
+)
+RETURNING id AS payout_statement_id \gset
+INSERT INTO delivery_message_logs (
+    statement_id, recipient_type, recipient_ref, recipient_address,
+    channel, notification_type
+)
+VALUES (
+    :'payout_statement_id', 'driver', 'driver-test',
+    'driver-test@example.com', 'email', 'weekly_payout_statement'
+)
+RETURNING id AS payout_message_id \gset
+INSERT INTO delivery_message_attempts (message_id, status)
+VALUES (:'payout_message_id', 'sending')
+RETURNING id AS payout_attempt_id \gset
+UPDATE delivery_message_attempts
+SET status = 'sent', completed_at = now(),
+    provider_message_id = '<weekly-test@example.com>'
+WHERE id = :'payout_attempt_id';
+UPDATE delivery_message_logs
+SET status = 'sent', sent_at = now(),
+    provider_message_id = '<weekly-test@example.com>',
+    retry_requested_by = 'admin-test', retry_requested_at = now()
+WHERE id = :'payout_message_id';
+DO $$
+BEGIN
+    IF (SELECT count(*) FROM driver_weekly_earnings_statements
+        WHERE driver_ref = 'driver-test'
+          AND period_start = date_trunc('week', current_date)::date - 7
+          AND period_end = date_trunc('week', current_date)::date) <> 1
+       OR (SELECT count(*) FROM delivery_message_logs
+           WHERE recipient_ref = 'driver-test'
+             AND notification_type = 'weekly_payout_statement'
+             AND status = 'sent'
+             AND retry_requested_by = 'admin-test'
+             AND retry_requested_at IS NOT NULL) <> 1
+       OR (SELECT count(*) FROM delivery_message_attempts attempt
+           JOIN delivery_message_logs message ON message.id = attempt.message_id
+           WHERE message.recipient_ref = 'driver-test'
+             AND attempt.status = 'sent'
+             AND attempt.provider_message_id = '<weekly-test@example.com>') <> 1 THEN
+        RAISE EXCEPTION 'weekly payout statement and message attempt should be auditable';
+    END IF;
+END;
+$$;
 
 UPDATE orders SET state = 'preparing'
 WHERE id = :'anchor_order_id';
@@ -681,5 +998,33 @@ BEGIN
     ) THEN
         RAISE EXCEPTION 'order state changes should publish an outbox event';
     END IF;
+END;
+$$;
+
+DO $$
+DECLARE
+    v_screening_id uuid;
+    v_message text;
+BEGIN
+    INSERT INTO driver_screenings (
+        driver_ref, idempotency_key, package_id, work_location_city,
+        work_location_region, work_location_country, status, requested_by
+    ) VALUES (
+        'driver-test', 'driver-test-reconciliation', 'test-package',
+        'Washington', 'DC', 'US', 'reconciliation_required', 'admin-test'
+    )
+    RETURNING id INTO v_screening_id;
+
+    BEGIN
+        PERFORM resolve_driver_screening_reconciliation(
+            v_screening_id, 'driver-test', 'admin-test', 'no_active_check'
+        );
+        RAISE EXCEPTION 'a recent ambiguous request was reconciled';
+    EXCEPTION WHEN OTHERS THEN
+        GET STACKED DIAGNOSTICS v_message = MESSAGE_TEXT;
+        IF v_message NOT LIKE '%only the latest unresolved screening can be reconciled%' THEN
+            RAISE;
+        END IF;
+    END;
 END;
 $$;

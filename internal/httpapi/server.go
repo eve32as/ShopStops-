@@ -36,6 +36,23 @@ type Server struct {
 	webhookSecret   string
 	merchantPriceID string
 	osrm            *routing.OSRMClient
+	screening       DriverScreeningProvider
+}
+
+type RouteOptimizationRepository interface {
+	RequestRouteOptimization(
+		context.Context, string, string, string,
+	) (RouteOptimization, error)
+	GetRouteOptimization(context.Context, string, string) (RouteOptimization, error)
+	ApproveRouteOptimization(context.Context, string, string, string) (RouteOptimization, error)
+	RouteOptimizationMetrics(context.Context) (RouteOptimizationMetrics, error)
+}
+
+type DriverDirectoryRepository interface {
+	ListDriverProfiles(context.Context, string, int) ([]DriverProfile, error)
+	SetDriverProfile(
+		context.Context, string, string, string, string,
+	) (DriverProfile, error)
 }
 
 type Repository interface {
@@ -248,6 +265,26 @@ func NewWithPayments(
 	return s.handler()
 }
 
+func NewWithIntegrations(
+	repo Repository, token string, logger *slog.Logger,
+	payments PaymentGateway, webhookSecret string, router *routing.OSRMClient,
+	merchantPriceID string, screening DriverScreeningProvider,
+) http.Handler {
+	if router == nil {
+		baseURL := os.Getenv("SHOPSTOPS_OSRM_BASE_URL")
+		if baseURL == "" {
+			baseURL = os.Getenv("OSRM_URL")
+		}
+		router = routing.NewOSRMClient(baseURL)
+	}
+	s := &Server{
+		repo: repo, token: token, log: logger, payments: payments,
+		webhookSecret: webhookSecret, merchantPriceID: merchantPriceID,
+		osrm: router, screening: screening,
+	}
+	return s.handler()
+}
+
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
@@ -259,6 +296,10 @@ func (s *Server) handler() http.Handler {
 	mux.Handle("POST /merchant/catalog", s.authorized(http.HandlerFunc(s.createMerchantCatalogItem)))
 	mux.Handle("PATCH /merchant/catalog/{itemId}", s.authorized(http.HandlerFunc(s.updateMerchantCatalogItem)))
 	mux.Handle("POST /dispatch/bundles", s.authorized(http.HandlerFunc(s.createBundle)))
+	mux.Handle("POST /dispatch/routes/{routeId}/optimizations", s.authorized(http.HandlerFunc(s.requestRouteOptimization)))
+	mux.Handle("GET /dispatch/routes/{routeId}/optimizations/{optimizationId}", s.authorized(http.HandlerFunc(s.getRouteOptimization)))
+	mux.Handle("POST /dispatch/routes/{routeId}/optimizations/{optimizationId}/approve", s.authorized(http.HandlerFunc(s.approveRouteOptimization)))
+	mux.Handle("GET /dispatch/route-optimization-metrics", s.authorized(http.HandlerFunc(s.getRouteOptimizationMetrics)))
 	mux.Handle("GET /driver/routes/{routeId}", s.authorized(http.HandlerFunc(s.getDriverRoute)))
 	mux.Handle("POST /driver/routes/{routeId}/location", s.authorized(http.HandlerFunc(s.recordDriverLocation)))
 	mux.Handle("POST /driver/routes/{routeId}/stops/{stopId}/events", s.authorized(http.HandlerFunc(s.recordDriverStopEvent)))
@@ -275,6 +316,15 @@ func (s *Server) handler() http.Handler {
 	mux.Handle("POST /admin/shopper/tasks", s.authorized(http.HandlerFunc(s.assignShopperTask)))
 	mux.Handle("GET /admin/shopper/tasks", s.authorized(http.HandlerFunc(s.shopperTasks)))
 	mux.Handle("POST /admin/shopper/tasks/{taskId}/complete", s.authorized(http.HandlerFunc(s.completeShopperTask)))
+	mux.Handle("GET /admin/drivers", s.authorized(http.HandlerFunc(s.listDriverProfiles)))
+	mux.Handle("PUT /admin/drivers/{driverRef}", s.authorized(http.HandlerFunc(s.setDriverProfile)))
+	mux.Handle("POST /admin/drivers/{driverRef}/screenings", s.authorized(http.HandlerFunc(s.startDriverScreening)))
+	mux.Handle("POST /admin/drivers/{driverRef}/screenings/refresh", s.authorized(http.HandlerFunc(s.refreshDriverScreening)))
+	mux.Handle("PUT /admin/drivers/{driverRef}/screenings/review", s.authorized(http.HandlerFunc(s.reviewDriverScreening)))
+	mux.Handle("POST /admin/drivers/{driverRef}/screenings/{screeningId}/reconcile", s.authorized(http.HandlerFunc(s.reconcileDriverScreening)))
+	mux.Handle("GET /admin/notifications", s.authorized(http.HandlerFunc(s.listDeliveryMessageLogs)))
+	mux.Handle("POST /admin/notifications/{notificationId}/retry", s.authorized(http.HandlerFunc(s.retryDeliveryMessage)))
+	mux.Handle("PUT /admin/driver-payout-profiles/{driverRef}", s.authorized(http.HandlerFunc(s.upsertDriverPayoutProfile)))
 	mux.HandleFunc("POST /webhooks/stripe", s.stripeWebhook)
 	mux.Handle("GET /admin/overview", s.authorized(http.HandlerFunc(s.adminOverview)))
 	mux.Handle("GET /admin/checkouts/{checkoutId}/refund", s.authorized(http.HandlerFunc(s.checkoutRefundStatus)))
