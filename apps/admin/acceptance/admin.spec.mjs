@@ -181,7 +181,7 @@ test.describe('simulated API frontend acceptance', () => {
     await page.getByRole('button', { name: 'Clear session and private records', exact: true }).click()
     await expect(page.getByRole('status')).toHaveCount(0)
     await expect(page.getByLabel('Checkout ID', { exact: true })).toHaveValue('')
-    await expect(page.getByLabel('Admin session token', { exact: true })).toHaveValue('')
+    await expect(page.getByLabel('Operator session token', { exact: true })).toHaveValue('')
   })
 
   test('manual cost records exact cents, retries unchanged, and loads a separate server report', async ({ page, api }) => {
@@ -252,7 +252,7 @@ test.describe('simulated API frontend acceptance', () => {
       try {
         if (change === 'clear session') await page.getByRole('button', { name: 'Clear session and private records', exact: true }).click()
         else if (change === 'change gateway') await page.getByRole('textbox', { name: 'Operator connection · public gateway URL', exact: true }).fill(replacementGateway)
-        else await page.getByLabel('Admin session token', { exact: true }).fill(replacementToken)
+        else await page.getByLabel('Operator session token', { exact: true }).fill(replacementToken)
         await aborted
       } finally { release() }
       await expect(page.getByRole('button', { name: '1. Assign order', exact: true })).toHaveAttribute('aria-pressed', 'true')
@@ -264,7 +264,7 @@ test.describe('simulated API frontend acceptance', () => {
       await expect(page.getByRole('heading', { name: 'No estimate yet', exact: true })).toBeVisible()
       await navigation(page).getByRole('link', { name: 'Refund desk', exact: true }).click()
       await expect(page.getByLabel('Checkout ID', { exact: true })).toHaveValue('')
-      if (change === 'clear session') await expect(page.getByLabel('Admin session token', { exact: true })).toHaveValue('')
+      if (change === 'clear session') await expect(page.getByLabel('Operator session token', { exact: true })).toHaveValue('')
       expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0])
       expect(api.operationCalls).toHaveLength(3)
       if (change !== 'clear session') {
